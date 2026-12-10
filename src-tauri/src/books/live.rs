@@ -386,7 +386,7 @@ mod tests {
             "exchange": "MCX", "instrument_token": 147523591, "transaction_type": "BUY",
             "order_type": "LIMIT", "product": "NRML", "price": 5000, "trigger_price": 0,
             "average_price": 0, "quantity": 1, "pending_quantity": 1, "filled_quantity": 0,
-            "cancelled_quantity": 0, "tag": "AAMT0000000A", "order_timestamp": "2026-12-10 10:00:00"
+            "cancelled_quantity": 0, "tag": "RAMT0000000A", "order_timestamp": "2026-12-10 10:00:00"
         }))
         .unwrap();
         let r = map_order(&o, &idx);

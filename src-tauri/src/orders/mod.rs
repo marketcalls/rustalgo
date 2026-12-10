@@ -799,18 +799,18 @@ mod tests {
     fn kite_mapping() {
         let c = crude();
         let v = validate_order(&req(PriceType::Limit, Some(500_000), None), Some(&c)).unwrap();
-        let p = kite_order_params(&v, "AAMT00000001");
+        let p = kite_order_params(&v, "RAMT00000001");
         assert_eq!(p.tradingsymbol, "CRUDEOIL26DECFUT");
         assert_eq!(p.exchange, "MCX");
         assert_eq!(p.validity, "DAY");
         assert_eq!(p.market_protection, None);
         let form = p.to_form();
         assert!(form.contains(&("price", "5000.00".to_string())) || form.contains(&("price", "5000".to_string())));
-        assert!(form.contains(&("tag", "AAMT00000001".to_string())));
+        assert!(form.contains(&("tag", "RAMT00000001".to_string())));
         assert!(!form.iter().any(|(k, _)| *k == "market_protection" || *k == "trigger_price"));
 
         let v = validate_order(&req(PriceType::Market, None, None), Some(&c)).unwrap();
-        let p = kite_order_params(&v, "AAMT00000002");
+        let p = kite_order_params(&v, "RAMT00000002");
         assert_eq!(p.market_protection, Some(-1));
         assert!(p.to_form().contains(&("market_protection", "-1".to_string())));
         assert!(!p.to_form().iter().any(|(k, _)| *k == "price"));

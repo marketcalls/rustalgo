@@ -398,7 +398,7 @@ pub struct KiteOrderParams {
     pub trigger_price: Option<Paise>,
     /// Always DAY in Phase 1.
     pub validity: String,
-    /// `AAMT` + 8 base36 characters.
+    /// `RAMT` + 8 base36 characters.
     pub tag: String,
     /// `-1` (automatic) on MARKET and SL-M only.
     pub market_protection: Option<i32>,
@@ -923,7 +923,7 @@ mod tests {
             price: Some(512300),
             trigger_price: None,
             validity: "DAY".into(),
-            tag: "AAMT00000001".into(),
+            tag: "RAMT00000001".into(),
             market_protection: None,
         };
         let f = p.to_form();

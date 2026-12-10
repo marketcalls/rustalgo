@@ -733,7 +733,7 @@ pub struct PlaceResult {
     pub outcome: PlaceOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<String>,
-    /// App tag (`AAMT` + 8 base36 characters). Empty for modify or cancel of an
+    /// App tag (`RAMT` + 8 base36 characters). Empty for modify or cancel of an
     /// order the app did not place.
     pub tag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

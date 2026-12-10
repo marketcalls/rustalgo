@@ -137,7 +137,7 @@ This sends a real order to Zerodha. Use 1 lot of CRUDEOIL18DEC26FUT (or a cheape
 2. Ticket: BUY, quantity 1, LIMIT, product NRML, price about 5 percent below the current LTP, rounded to the tick size.
 3. Press BUY. The dialog "Send LIVE order?" shows "LIVE: this sends a real order to Zerodha." and the full order summary. Check every field, then press "Send LIVE order".
 4. Expect one of:
-   - Accepted: a toast with the Zerodha order id. Within a second or two the order appears on the Orders page with status OPEN, delivered by the WebSocket order update (no manual refresh needed). Check the same order in Kite web; its tag starts with `AAMT`.
+   - Accepted: a toast with the Zerodha order id. Within a second or two the order appears on the Orders page with status OPEN, delivered by the WebSocket order update (no manual refresh needed). Check the same order in Kite web; its tag starts with `RAMT`.
    - Rejected: a toast with a fixed sentence explaining the cause and next action, and Kite's own message in the detail (for example the static IP rule, insufficient margin, or a price outside the circuit band). Nothing is retried automatically.
 5. Modify: on the Orders page press Modify, change the price (still far below the market), review, press "Send LIVE modification". The row and Kite web show the new price.
 6. Cancel: press Cancel, then "Cancel LIVE order" in the dialog. The status becomes CANCELLED in the app and in Kite web.

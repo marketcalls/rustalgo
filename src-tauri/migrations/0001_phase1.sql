@@ -282,7 +282,7 @@ INSERT INTO paper_config (key, value) VALUES
   ('slippage_ticks', '0'),
   ('latency_ms', '250');
 
--- Counters: order tag counter (AAMT + base36) and paper id sequences.
+-- Counters: order tag counter (RAMT + base36) and paper id sequences.
 INSERT INTO order_counters (name, value) VALUES
   ('app_order_tag', 0),
   ('paper_order_seq', 0),

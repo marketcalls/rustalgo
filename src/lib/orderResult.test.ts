@@ -6,11 +6,11 @@ describe("placeResultText", () => {
   it("uses the backend sentence alone for LIVE results", () => {
     const message =
       "The order was not sent because Kite could not be reached. Check the connection and try again. Kite says: timeout";
-    const t = placeResultText("place", "live", { outcome: "notSent", tag: "AAMT00000001", message });
+    const t = placeResultText("place", "live", { outcome: "notSent", tag: "RAMT00000001", message });
     expect(t.detail).toBe(message);
     const r = placeResultText("place", "live", {
       outcome: "rejected",
-      tag: "AAMT00000002",
+      tag: "RAMT00000002",
       message: "Kite rejected the order. Read Kite's reason, correct the order and try again. Kite says: X",
       errorType: "InputException",
     });

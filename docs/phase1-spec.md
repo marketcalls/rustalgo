@@ -206,7 +206,7 @@ Validation before sending (both modes): instrument exists and is tradable; not a
 
 LIVE mapping ([Kite orders](https://kite.trade/docs/connect/v3/orders/)): `POST /orders/regular`, form fields `tradingsymbol` = brsymbol, `exchange` = brexchange, `transaction_type`, `order_type`, `quantity`, `product`, `price`, `trigger_price`, `validity=DAY`, `tag`, and `market_protection=-1` on MARKET and SL-M only. Modify `PUT /orders/regular/{order_id}`; cancel `DELETE /orders/regular/{order_id}`. Order timeout 5 s; never retried automatically.
 
-- **Tags:** `AAMT` plus an 8 character base36 counter persisted in `order_counters` (uppercase alphanumeric, 12 characters, within Kite's 20 limit).
+- **Tags:** `RAMT` plus an 8 character base36 counter persisted in `order_counters` (uppercase alphanumeric, 12 characters, within Kite's 20 limit).
 - **Intent row first:** write an `app_orders` row (status `intent`) before the HTTP call.
 - **Outcome:** `accepted` (order id), `rejected` (Kite error_type and message), `notSent` (connect error), `unknown` (timeout after send, 5xx, unreadable body). On `unknown`, do one one-shot `GET /orders` 2 s later (armed by the outcome event) and match the tag; WebSocket order frames also resolve it. Never resend.
 - **Errors** are shown as a fixed sentence with cause and next action, Kite's message in the detail (for example a static IP or market protection rejection).

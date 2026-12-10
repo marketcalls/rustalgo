@@ -809,7 +809,7 @@ mod tests {
             let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
             seen.push(read_subscription(&mut ws).await);
             ws.send(Message::binary(message(&[ltp_packet(T, 512_300)]))).await.unwrap();
-            let order = r#"{"type":"order","data":{"order_id":"1","status":"OPEN","tag":"AAMT00000001"}}"#;
+            let order = r#"{"type":"order","data":{"order_id":"1","status":"OPEN","tag":"RAMT00000001"}}"#;
             ws.send(Message::text(order)).await.unwrap();
             drop(ws);
             // Second socket after the 1 s backoff: the whole set again.
@@ -839,7 +839,7 @@ mod tests {
         while let Ok(env) = events.try_recv() {
             kinds.push(env.kind());
             if let AppEvent::OrderFrameReceived(f) = &env.event {
-                assert_eq!(f.tag.as_deref(), Some("AAMT00000001"));
+                assert_eq!(f.tag.as_deref(), Some("RAMT00000001"));
                 assert_eq!(env.mode, Some(Mode::Live));
             }
         }

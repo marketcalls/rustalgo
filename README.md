@@ -2,11 +2,11 @@
 
 RustAlgo is a desktop trading app for Zerodha Kite Connect, built with Rust, Tauri v2, React, SQLite, Tailwind CSS and shadcn/ui. It is event-driven from end to end: market data, order updates, books, funds and P&L move by events, with no polling.
 
-> **Status: early development.** Phase 1 is being built. Do not use it for live trading yet.
+> **Status: Phase 1 code complete, under manual testing.** Phase 1 builds and passes its automated tests, but it has not yet been tested end to end against a live Kite account. Do not use it for live trading yet.
 
 ## Features
 
-### Phase 1 (in progress)
+### Phase 1 (code complete, in testing)
 
 - Broker settings: API key, API secret (kept in the operating system credential store) and redirect URL
 - Kite Connect login with session reuse until the daily token expiry
@@ -54,7 +54,22 @@ npm install
 npm run tauri dev
 ```
 
-Then open Settings, enter the API key and API secret, and log in with Kite.
+Then open Settings, enter the API key and API secret, and log in with Kite. The step-by-step test plan is in [docs/phase1-testing.md](docs/phase1-testing.md).
+
+Run the tests:
+
+```
+npm test
+cd src-tauri
+cargo test
+```
+
+## Documentation
+
+- [docs/phase1-spec.md](docs/phase1-spec.md): the Phase 1 specification
+- [docs/phase1-interfaces.md](docs/phase1-interfaces.md): module interfaces, IPC commands and events
+- [docs/phase1-testing.md](docs/phase1-testing.md): manual test guide
+- [docs/PRD.md](docs/PRD.md): first product requirements draft, to be rewritten for Phase 2
 
 ## Disclaimer
 

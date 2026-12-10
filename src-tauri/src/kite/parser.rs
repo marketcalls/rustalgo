@@ -526,12 +526,12 @@ pub(crate) mod tests {
     fn text_frames() {
         let order = r#"{"type":"order","data":{"order_id":"2412100001","status":"OPEN","tradingsymbol":"CRUDEOIL26DECFUT",
             "exchange":"MCX","transaction_type":"BUY","order_type":"LIMIT","product":"NRML","quantity":1,
-            "filled_quantity":0,"pending_quantity":1,"price":5123.5,"tag":"AAMT00000001"}}"#;
+            "filled_quantity":0,"pending_quantity":1,"price":5123.5,"tag":"RAMT00000001"}}"#;
         match parse_text(order, 42) {
             TextMessage::Order(f) => {
                 assert_eq!(f.order_id, "2412100001");
                 assert_eq!(f.price_paise, Some(512_350));
-                assert_eq!(f.tag.as_deref(), Some("AAMT00000001"));
+                assert_eq!(f.tag.as_deref(), Some("RAMT00000001"));
                 assert_eq!(f.received_at_ms, 42);
                 assert_eq!(f.raw["order_id"], "2412100001");
             }

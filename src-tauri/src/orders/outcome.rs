@@ -198,12 +198,12 @@ mod tests {
             price_paise: Some(500_000),
             trigger_price_paise: None,
         };
-        insert_intent(&conn, Mode::Live, "AAMT00000001", &req, "CRUDEOIL26DECFUT", "MCX", 10).unwrap();
-        assert_eq!(outcome_of(&conn, "AAMT00000001").unwrap().as_deref(), Some("intent"));
-        record_outcome(&conn, "AAMT00000001", PlaceOutcome::Accepted, Some("2512100001"), None, None, 11).unwrap();
-        assert_eq!(outcome_of(&conn, "AAMT00000001").unwrap().as_deref(), Some("accepted"));
+        insert_intent(&conn, Mode::Live, "RAMT00000001", &req, "CRUDEOIL26DECFUT", "MCX", 10).unwrap();
+        assert_eq!(outcome_of(&conn, "RAMT00000001").unwrap().as_deref(), Some("intent"));
+        record_outcome(&conn, "RAMT00000001", PlaceOutcome::Accepted, Some("2512100001"), None, None, 11).unwrap();
+        assert_eq!(outcome_of(&conn, "RAMT00000001").unwrap().as_deref(), Some("accepted"));
         assert!(record_outcome(&conn, "NOPE", PlaceOutcome::Accepted, None, None, None, 12).is_err());
         // Tags are unique.
-        assert!(insert_intent(&conn, Mode::Live, "AAMT00000001", &req, "X", "MCX", 13).is_err());
+        assert!(insert_intent(&conn, Mode::Live, "RAMT00000001", &req, "X", "MCX", 13).is_err());
     }
 }
