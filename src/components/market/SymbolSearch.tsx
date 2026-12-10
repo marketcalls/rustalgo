@@ -61,9 +61,11 @@ interface SymbolSearchProps {
   autoFocus?: boolean;
   /** Only tradable rows are offered (order ticket). */
   tradableOnly?: boolean;
+  /** Id of the search input, for an outside label. */
+  id?: string;
 }
 
-export function SymbolSearch({ onSelect, placeholder, disabled, className, autoFocus, tradableOnly }: SymbolSearchProps) {
+export function SymbolSearch({ onSelect, placeholder, disabled, className, autoFocus, tradableOnly, id }: SymbolSearchProps) {
   const [query, setQuery] = useState("");
   const [exchange, setExchange] = useState("");
   const [open, setOpen] = useState(false);
@@ -90,6 +92,7 @@ export function SymbolSearch({ onSelect, placeholder, disabled, className, autoF
     >
       <div className="flex gap-2">
         <Input
+          id={id}
           value={query}
           disabled={disabled}
           autoFocus={autoFocus}
@@ -126,7 +129,9 @@ export function SymbolSearch({ onSelect, placeholder, disabled, className, autoF
           {busy && shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">Searching</p>}
           {error && <p className="px-2 py-1.5 text-xs text-loss">{error}</p>}
           {!busy && !error && shown.length === 0 && (
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">No instrument matches this search.</p>
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              {rows.length > 0 ? "Matches found, but none is tradable in Phase 1." : "No instrument matches this search."}
+            </p>
           )}
           {shown.map((r) => (
             <button

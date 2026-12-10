@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use algo_app_lib::clock::FixedClock;
-use algo_app_lib::db;
-use algo_app_lib::kite::instruments::{
+use rustalgo_lib::clock::FixedClock;
+use rustalgo_lib::db;
+use rustalgo_lib::kite::instruments::{
     begin_load, freshness, import_records_checked, load_all, load_index_map, parse_dump, LoadOrigin,
 };
-use algo_app_lib::symbols::search::search;
-use algo_app_lib::symbols::transform::{transform_rows, IndexMap, SkipReason, TransformOutput};
-use algo_app_lib::symbols::InstrumentIndex;
-use algo_app_lib::types::Freshness;
+use rustalgo_lib::symbols::search::search;
+use rustalgo_lib::symbols::transform::{transform_rows, IndexMap, SkipReason, TransformOutput};
+use rustalgo_lib::symbols::InstrumentIndex;
+use rustalgo_lib::types::Freshness;
 use chrono::NaiveDate;
 use rusqlite::Connection;
 
@@ -33,7 +33,7 @@ fn transformed() -> TransformOutput {
     transform_rows(&parsed.rows, &index_map(), parsed.malformed)
 }
 
-fn find<'a>(out: &'a TransformOutput, exchange: &str, symbol: &str) -> &'a algo_app_lib::symbols::InstrumentRecord {
+fn find<'a>(out: &'a TransformOutput, exchange: &str, symbol: &str) -> &'a rustalgo_lib::symbols::InstrumentRecord {
     out.records
         .iter()
         .find(|r| r.exchange == exchange && r.symbol == symbol)
@@ -177,7 +177,7 @@ fn staged_import_round_trip() {
 
 #[test]
 fn freshness_rules() {
-    use algo_app_lib::clock::ist_ms;
+    use rustalgo_lib::clock::ist_ms;
     let now = ist_ms(2026, 12, 10, 9, 0, 0);
     // Loaded today at or after 08:30 IST: fresh.
     assert_eq!(freshness(Some(ist_ms(2026, 12, 10, 8, 30, 0)), now), Freshness::Fresh);

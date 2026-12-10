@@ -6,6 +6,9 @@ import { create } from "zustand";
 
 import type { JournalEntry } from "@/lib/types";
 
+// Live appends keep at most this many entries (or the current count, when the
+// user loaded more with "Load older"). An explicit older page is never trimmed
+// away, otherwise "Load older" would stop working past this size.
 const MAX_KEPT = 2000;
 
 interface JournalState {
@@ -32,7 +35,7 @@ export const useJournal = create<JournalState>((set) => ({
       if (s.entries.some((x) => x.seq === e.seq)) return s;
       const next = [e, ...s.entries];
       if (next.length > 1 && next[1].seq > e.seq) sortDesc(next);
-      return { entries: next.slice(0, MAX_KEPT) };
+      return { entries: next.slice(0, Math.max(MAX_KEPT, s.entries.length)) };
     }),
   merge: (list, opts) =>
     set((s) => {
@@ -41,8 +44,9 @@ export const useJournal = create<JournalState>((set) => ({
       for (const e of list) bySeq.set(e.seq, e);
       const reachedStart =
         opts?.older && opts.requested !== undefined ? list.length < opts.requested : s.reachedStart;
+      const all = sortDesc([...bySeq.values()]);
       return {
-        entries: sortDesc([...bySeq.values()]).slice(0, MAX_KEPT),
+        entries: opts?.older ? all : all.slice(0, Math.max(MAX_KEPT, s.entries.length)),
         loaded: true,
         loadError: undefined,
         reachedStart,

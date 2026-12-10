@@ -138,6 +138,9 @@ pub enum AppEvent {
     Ticks(Vec<TickView>),
     /// Internal, lossless. A WebSocket `order` text frame (LIVE).
     OrderFrameReceived(OrderFrame),
+    /// Internal, lossless. An `order` text frame that could not be read.
+    /// Journaled; BooksActor still arms the debounced LIVE reads.
+    OrderFrameUnreadable { reason: String },
 
     // Mode -----------------------------------------------------------------------
     /// UI: `mode:changed` with `{ mode: to }`. Journaled.
@@ -191,6 +194,7 @@ impl AppEvent {
             AppEvent::FeedReconnected { .. } => "FeedReconnected",
             AppEvent::Ticks(_) => "Ticks",
             AppEvent::OrderFrameReceived(_) => "OrderFrameReceived",
+            AppEvent::OrderFrameUnreadable { .. } => "OrderFrameUnreadable",
             AppEvent::ModeChanged { .. } => "ModeChanged",
             AppEvent::BookSnapshot(_) => "BookSnapshot",
             AppEvent::BooksMtm(_) => "BooksMtm",
@@ -272,6 +276,7 @@ pub mod filters {
                 | AppEvent::InstrumentsLoaded { .. }
                 | AppEvent::FeedReconnected { .. }
                 | AppEvent::OrderFrameReceived(_)
+                | AppEvent::OrderFrameUnreadable { .. }
                 | AppEvent::ModeChanged { .. }
                 | AppEvent::BooksRefreshRequested { .. }
                 | AppEvent::AppOrderOutcome(_)
@@ -453,10 +458,10 @@ pub fn spawn_ui_emitter(app: AppHandle, bus: &EventBus) -> tauri::async_runtime:
     })
 }
 
-/// Sets the main window title to `Algo App - LIVE` or `Algo App - PAPER`.
+/// Sets the main window title to `RustAlgo - LIVE` or `RustAlgo - PAPER`.
 pub fn set_main_title(app: &AppHandle, mode: Mode) {
     if let Some(w) = app.get_webview_window("main") {
-        if let Err(e) = w.set_title(&format!("Algo App - {}", mode.label())) {
+        if let Err(e) = w.set_title(&format!("{} - {}", crate::APP_NAME, mode.label())) {
             tracing::warn!(error = %e, "could not set window title");
         }
     }

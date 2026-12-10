@@ -7,7 +7,7 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 /** localStorage key for the theme. Must match the inline script in index.html. */
-export const THEME_STORAGE_KEY = "algo-app-theme";
+export const THEME_STORAGE_KEY = "rustalgo-theme";
 
 export type Theme = "light" | "dark";
 

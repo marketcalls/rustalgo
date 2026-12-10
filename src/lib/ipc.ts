@@ -118,6 +118,11 @@ export const downloadInstruments = (force?: boolean): Promise<Started> => call("
 export const searchSymbols = (query: string, exchange?: string, limit?: number): Promise<SymbolRow[]> =>
   call("search_symbols", { query, exchange, limit });
 export const getDashboardInstrument = (): Promise<SymbolRow> => call("get_dashboard_instrument");
+/** The default dashboard instrument (nearest CRUDEOIL future), whatever the user saved. */
+export const getDefaultDashboardInstrument = (): Promise<SymbolRow> => call("get_default_dashboard_instrument");
+/** Saves the dashboard choice; null goes back to the default instrument. Returns the instrument now shown. */
+export const setDashboardInstrument = (item: InstrumentRef | null): Promise<SymbolRow> =>
+  call("set_dashboard_instrument", { item });
 
 // Market data
 export const mdSubscribe = (

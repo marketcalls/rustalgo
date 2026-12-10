@@ -1,4 +1,4 @@
-// ESLint flat config for the Algo App frontend.
+// ESLint flat config for the RustAlgo frontend.
 // Project rules enforced here:
 // - no icon packages (lucide-react or any other icon set)
 // - no setInterval (the app is event-driven, nothing polls)

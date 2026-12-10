@@ -23,7 +23,7 @@ use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::events::{AppEvent, AppOrderOutcome, EventBus, OrderOp};
 use crate::kite::instruments::InstrumentService;
-use crate::kite::rest::{KiteModifyParams, KiteOrder, KiteOrderParams};
+use crate::kite::rest::{KiteModifyParams, KiteOrder, KiteOrderParams, OrderVariety};
 use crate::kite::session::SessionHandle;
 use crate::kite::{KiteAuth, KiteClient, KiteError};
 use crate::money::{self, Paise};
@@ -43,6 +43,11 @@ pub struct ValidatedOrder {
 }
 
 const INDEX_EXCHANGES: [&str; 3] = ["NSE_INDEX", "BSE_INDEX", "MCX_INDEX"];
+
+/// Sanity cap on the quantity of one order (units, or lots on MCX). Catches a
+/// typo with extra zeros before it reaches Kite, and keeps paper arithmetic
+/// (quantity times price times multiplier) far from `i64` overflow.
+pub const MAX_ORDER_QUANTITY: i64 = 1_000_000;
 
 fn price_text(p: Paise) -> String {
     money::paise_to_rupee_string(p)
@@ -98,6 +103,12 @@ pub fn validate_order(req: &OrderRequest, instrument: Option<&InstrumentRecord>)
     if req.quantity <= 0 {
         return Err(AppError::validation("The quantity must be greater than zero."));
     }
+    if req.quantity > MAX_ORDER_QUANTITY {
+        return Err(AppError::validation(format!(
+            "The quantity {} is larger than this app allows for one order ({MAX_ORDER_QUANTITY}). Check for extra zeros.",
+            req.quantity
+        )));
+    }
     if req.quantity % lot != 0 {
         return Err(AppError::validation(format!(
             "The quantity {} is not a multiple of the lot size {lot} for {}. Enter {lot}, {}, and so on.",
@@ -112,10 +123,14 @@ pub fn validate_order(req: &OrderRequest, instrument: Option<&InstrumentRecord>)
             inst.symbol
         )));
     };
-    if req.product == Product::Cnc && !(inst.exchange == "NSE" || inst.exchange == "BSE") {
+    let is_equity = inst.exchange == "NSE" || inst.exchange == "BSE";
+    if req.product == Product::Cnc && !is_equity {
         return Err(AppError::validation(
             "CNC is for NSE or BSE equity only. Use MIS or NRML for futures and options.",
         ));
+    }
+    if req.product == Product::Nrml && is_equity {
+        return Err(AppError::validation("NRML is for futures and options. Use CNC or MIS for equity."));
     }
 
     let pt = req.price_type;
@@ -213,14 +228,15 @@ pub fn merge_changes(current: &OrderRequest, changes: &OrderChanges) -> OrderReq
 }
 
 /// Kite modify form for a validated merged order (the full set, so Kite never
-/// keeps a stale price for a changed order type).
+/// keeps a stale price for a changed order type). Validity is left out, so an
+/// order placed elsewhere with IOC or TTL keeps its own validity.
 pub fn kite_modify_params(r: &OrderRequest) -> KiteModifyParams {
     KiteModifyParams {
         order_type: Some(r.price_type.as_str().to_string()),
         quantity: Some(r.quantity),
         price: r.price_paise,
         trigger_price: r.trigger_price_paise,
-        validity: Some("DAY".to_string()),
+        validity: None,
         market_protection: market_protection_for(r.price_type),
     }
 }
@@ -421,11 +437,23 @@ impl OrderRouter {
         }
     }
 
+    /// The variety for the modify or cancel URL. Cover orders and unknown
+    /// varieties are refused with a clear reason.
+    fn variety_of(o: &KiteOrder) -> AppResult<OrderVariety> {
+        OrderVariety::parse(o.variety.as_deref()).ok_or_else(|| {
+            AppError::validation(format!(
+                "Order {} is a {} order. This app changes regular, AMO, iceberg and auction orders only; use Kite for this one.",
+                o.order_id,
+                o.variety.as_deref().unwrap_or("special")
+            ))
+        })
+    }
+
     fn app_tag_of(o: &KiteOrder) -> String {
         o.tag.clone().filter(|t| tags::is_app_tag(t)).unwrap_or_default()
     }
 
-    /// LIVE modify: `PUT /orders/regular/{order_id}`.
+    /// LIVE modify: `PUT /orders/{variety}/{order_id}` with the order's own variety.
     async fn modify_live(&self, order_id: String, changes: OrderChanges) -> AppResult<PlaceResult> {
         let auth = self.deps.session.auth()?;
         if changes.quantity.is_none()
@@ -437,6 +465,7 @@ impl OrderRouter {
         }
         let cur = self.current_order(&auth, &order_id).await?;
         Self::require_working(&cur.order)?;
+        let variety = Self::variety_of(&cur.order)?;
         let current = OrderRequest {
             symbol: cur.symbol.clone(),
             exchange: cur.exchange.clone(),
@@ -471,16 +500,17 @@ impl OrderRouter {
             )));
         }
         let params = kite_modify_params(&merged);
-        let result = self.deps.kite.modify_order(&auth, &order_id, &params).await;
+        let result = self.deps.kite.modify_order(&auth, variety, &order_id, &params).await;
         self.finish_change(OrderVerb::Modify, OrderOp::Modify, &auth, &cur, order_id, result)
     }
 
-    /// LIVE cancel: `DELETE /orders/regular/{order_id}`.
+    /// LIVE cancel: `DELETE /orders/{variety}/{order_id}` with the order's own variety.
     async fn cancel_live(&self, order_id: String) -> AppResult<PlaceResult> {
         let auth = self.deps.session.auth()?;
         let cur = self.current_order(&auth, &order_id).await?;
         Self::require_working(&cur.order)?;
-        let result = self.deps.kite.cancel_order(&auth, &order_id).await;
+        let variety = Self::variety_of(&cur.order)?;
+        let result = self.deps.kite.cancel_order(&auth, variety, &order_id).await;
         self.finish_change(OrderVerb::Cancel, OrderOp::Cancel, &auth, &cur, order_id, result)
     }
 
@@ -737,6 +767,17 @@ mod tests {
         let mut cnc = req(PriceType::Market, None, None);
         cnc.product = Product::Cnc;
         assert!(msg(validate_order(&cnc, Some(&c))).contains("CNC"));
+        // NRML is not for equity.
+        let mut sbin = c.clone();
+        sbin.exchange = "NSE".into();
+        sbin.segment = "NSE".into();
+        sbin.instrument_type = "EQ".into();
+        let nrml_eq = req(PriceType::Limit, Some(500_000), None);
+        assert!(msg(validate_order(&nrml_eq, Some(&sbin))).contains("NRML is for futures and options"));
+        // A quantity with extra zeros is refused.
+        let mut huge = req(PriceType::Limit, Some(500_000), None);
+        huge.quantity = MAX_ORDER_QUANTITY + 1;
+        assert!(msg(validate_order(&huge, Some(&c))).contains("extra zeros"));
         // SL side rule.
         assert!(validate_order(&req(PriceType::Sl, Some(500_000), Some(499_000)), Some(&c)).is_ok());
         assert!(msg(validate_order(&req(PriceType::Sl, Some(499_000), Some(500_000)), Some(&c))).contains("BUY"));
@@ -798,5 +839,16 @@ mod tests {
         assert_eq!(m.quantity, 3);
         assert_eq!(m.price_paise, Some(500_000));
         assert_eq!(kite_modify_params(&m).market_protection, None);
+        // Validity is never forced to DAY on modify.
+        assert_eq!(kite_modify_params(&m).validity, None);
+    }
+
+    #[test]
+    fn modify_and_cancel_use_the_order_variety() {
+        assert_eq!(OrderVariety::parse(None), Some(OrderVariety::Regular));
+        assert_eq!(OrderVariety::parse(Some("amo")).map(OrderVariety::as_str), Some("amo"));
+        assert_eq!(OrderVariety::parse(Some("iceberg")).map(OrderVariety::as_str), Some("iceberg"));
+        assert_eq!(OrderVariety::parse(Some("auction")).map(OrderVariety::as_str), Some("auction"));
+        assert_eq!(OrderVariety::parse(Some("co")), None);
     }
 }

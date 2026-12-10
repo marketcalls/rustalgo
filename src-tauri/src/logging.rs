@@ -15,8 +15,11 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
-/// Log file name prefix (`algo-app.log.YYYY-MM-DD`).
-pub const LOG_FILE_PREFIX: &str = "algo-app.log";
+/// Log file name prefix (`rustalgo.log.YYYY-MM-DD`).
+pub const LOG_FILE_PREFIX: &str = "rustalgo.log";
+
+/// Daily log files kept on disk.
+pub const LOG_FILES_KEPT: usize = 14;
 
 static GUARD: OnceLock<WorkerGuard> = OnceLock::new();
 
@@ -36,7 +39,9 @@ const SENSITIVE_KEYS: [&str; 9] = [
 const REDACTED: &str = "[redacted]";
 
 /// Redacts sensitive values in one log line:
-/// - `key=value`, `key: value`, `"key":"value"` for every key in `SENSITIVE_KEYS`;
+/// - `key=value`, `key: value`, `"key":"value"` for every key in `SENSITIVE_KEYS`,
+///   also as Debug output of an `Option` (`key: Some("value")`) and as
+///   Debug-escaped JSON (`\"key\":\"value\"`);
 /// - `token <api_key>:<access_token>` (Authorization header value).
 pub fn redact(line: &str) -> Cow<'_, str> {
     let needs = SENSITIVE_KEYS.iter().any(|k| line.contains(k)) || line.contains("token ");
@@ -63,10 +68,10 @@ fn redact_key(s: &str, key: &str) -> String {
         out.push_str(before);
         out.push_str(key);
         let mut after = &after_key_start[key.len()..];
-        // Accept separators: =, :, ": ", "\":\"", etc.
+        // Accept separators: =, :, ": ", "\":\"", escaped quotes, etc.
         let sep_len = after
             .char_indices()
-            .take_while(|(_, c)| matches!(c, '=' | ':' | '"' | '\'' | ' '))
+            .take_while(|(_, c)| matches!(c, '=' | ':' | '"' | '\'' | ' ' | '\\'))
             .map(|(i, c)| i + c.len_utf8())
             .last()
             .unwrap_or(0);
@@ -76,7 +81,19 @@ fn redact_key(s: &str, key: &str) -> String {
         }
         out.push_str(&after[..sep_len]);
         after = &after[sep_len..];
-        let value_len = after.find(is_value_end).unwrap_or(after.len());
+        // Debug output of an Option: `Some("value")`.
+        if let Some(inner) = after.strip_prefix("Some(") {
+            out.push_str("Some(");
+            let quotes = inner
+                .char_indices()
+                .take_while(|(_, c)| matches!(c, '"' | '\'' | '\\'))
+                .map(|(i, c)| i + c.len_utf8())
+                .last()
+                .unwrap_or(0);
+            out.push_str(&inner[..quotes]);
+            after = &inner[quotes..];
+        }
+        let value_len = after.find(|c: char| is_value_end(c) || c == '\\').unwrap_or(after.len());
         if value_len > 0 {
             out.push_str(REDACTED);
         }
@@ -151,15 +168,24 @@ where
 }
 
 /// Initialises tracing once: a daily rolling file in `log_dir` (and stderr in
-/// debug builds). Level from `ALGO_APP_LOG` (default `info`).
+/// debug builds). Level from `RUSTALGO_LOG` (default `info`).
 pub fn init(log_dir: &Path) {
     if GUARD.get().is_some() {
         return;
     }
     let _ = std::fs::create_dir_all(log_dir);
-    let appender = tracing_appender::rolling::daily(log_dir, LOG_FILE_PREFIX);
+    // Daily files, the last LOG_FILES_KEPT kept; older ones are deleted.
+    let appender = match tracing_appender::rolling::RollingFileAppender::builder()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix(LOG_FILE_PREFIX)
+        .max_log_files(LOG_FILES_KEPT)
+        .build(log_dir)
+    {
+        Ok(a) => a,
+        Err(_) => tracing_appender::rolling::daily(log_dir, LOG_FILE_PREFIX),
+    };
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_env("ALGO_APP_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_env("RUSTALGO_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
 
     let file_layer = tracing_subscriber::fmt::layer()
         .with_ansi(false)
@@ -201,5 +227,27 @@ mod tests {
         assert!(!r.contains("abcdef0123") && !r.contains("reqtok"), "{r}");
 
         assert_eq!(redact("plain line about tokens in general"), "plain line about tokens in general");
+    }
+
+    #[test]
+    fn redacts_option_debug_and_escaped_json() {
+        let r = redact(r#"args: SaveBrokerConfig { api_secret: Some("xyzSECRET"), redirect_url: "x" }"#);
+        assert!(!r.contains("xyzSECRET"), "{r}");
+        let r = redact(r#"body: "{\"access_token\":\"abcTOKEN\",\"user_id\":\"AB1\"}""#);
+        assert!(!r.contains("abcTOKEN"), "{r}");
+        assert!(r.contains("AB1"), "{r}");
+    }
+
+    #[test]
+    fn broker_config_debug_hides_the_secret() {
+        let a = crate::types::SaveBrokerConfig {
+            api_key: Some("abcdefghij".into()),
+            api_secret: Some("TOPSECRET".into()),
+            redirect_url: "http://127.0.0.1:5000/zerodha/callback".into(),
+            confirm_end_session: None,
+        };
+        let s = format!("{a:?}");
+        assert!(!s.contains("TOPSECRET") && !s.contains("ghij"), "{s}");
+        assert!(s.contains("\"set\""), "{s}");
     }
 }

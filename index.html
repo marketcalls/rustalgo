@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Algo App - LIVE</title>
+    <title>RustAlgo - LIVE</title>
     <!--
       Applies the saved theme before first paint so the window never flashes.
       Light is the default. The key must match THEME_STORAGE_KEY in src/lib/utils.ts.
@@ -13,7 +13,7 @@
       (function () {
         var theme = "light";
         try {
-          var saved = window.localStorage.getItem("algo-app-theme");
+          var saved = window.localStorage.getItem("rustalgo-theme");
           if (saved === "dark" || saved === "light") theme = saved;
         } catch (e) {}
         var root = document.documentElement;

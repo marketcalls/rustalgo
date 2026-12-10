@@ -157,6 +157,39 @@ pub struct KiteMargins {
 // Orders, trades, positions, holdings
 // ---------------------------------------------------------------------------
 
+/// Order varieties the app can modify or cancel (orders.md glossary). Cover
+/// orders (`co`) take different modify parameters and are left to Kite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderVariety {
+    Regular,
+    Amo,
+    Iceberg,
+    Auction,
+}
+
+impl OrderVariety {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OrderVariety::Regular => "regular",
+            OrderVariety::Amo => "amo",
+            OrderVariety::Iceberg => "iceberg",
+            OrderVariety::Auction => "auction",
+        }
+    }
+
+    /// Reads Kite's `variety` field. A missing value means `regular`; `co` and
+    /// unknown values are `None`.
+    pub fn parse(v: Option<&str>) -> Option<OrderVariety> {
+        match v.map(str::trim).filter(|s| !s.is_empty()) {
+            None | Some("regular") => Some(OrderVariety::Regular),
+            Some("amo") => Some(OrderVariety::Amo),
+            Some("iceberg") => Some(OrderVariety::Iceberg),
+            Some("auction") => Some(OrderVariety::Auction),
+            Some(_) => None,
+        }
+    }
+}
+
 /// One row of `GET /orders` or `GET /orders/{id}` (order history).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct KiteOrder {
@@ -481,6 +514,15 @@ pub struct KiteOrderMargin {
     pub total: Paise,
 }
 
+/// `POST /margins/basket` data: `initial` (no spread benefit) and `final`
+/// (with it). For a single order both are the same.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KiteBasketMargin {
+    pub initial: KiteOrderMargin,
+    #[serde(rename = "final")]
+    pub final_margin: KiteOrderMargin,
+}
+
 // ---------------------------------------------------------------------------
 // Quotes and history
 // ---------------------------------------------------------------------------
@@ -766,24 +808,31 @@ impl KiteClient {
         self.send(req, Some(auth)).await
     }
 
-    /// `PUT /orders/regular/{order_id}` (5 s, never retried).
+    /// `PUT /orders/{variety}/{order_id}` (5 s, never retried). `variety` is the
+    /// order's own variety (orders.md: the URL must carry the right one).
     pub async fn modify_order(
         &self,
         auth: &KiteAuth,
+        variety: OrderVariety,
         order_id: &str,
         params: &KiteModifyParams,
     ) -> Result<KiteOrderId, KiteError> {
         check_order_id(order_id)?;
         self.order_limiter().acquire().await;
-        let req = KiteRequest::put(format!("/orders/regular/{order_id}")).form(params.to_form()).order_write();
+        let req = KiteRequest::put(format!("/orders/{}/{order_id}", variety.as_str())).form(params.to_form()).order_write();
         self.send(req, Some(auth)).await
     }
 
-    /// `DELETE /orders/regular/{order_id}` (5 s, never retried).
-    pub async fn cancel_order(&self, auth: &KiteAuth, order_id: &str) -> Result<KiteOrderId, KiteError> {
+    /// `DELETE /orders/{variety}/{order_id}` (5 s, never retried).
+    pub async fn cancel_order(
+        &self,
+        auth: &KiteAuth,
+        variety: OrderVariety,
+        order_id: &str,
+    ) -> Result<KiteOrderId, KiteError> {
         check_order_id(order_id)?;
         self.order_limiter().acquire().await;
-        let req = KiteRequest::delete(format!("/orders/regular/{order_id}")).order_write();
+        let req = KiteRequest::delete(format!("/orders/{}/{order_id}", variety.as_str())).order_write();
         self.send(req, Some(auth)).await
     }
 
@@ -827,6 +876,23 @@ impl KiteClient {
         let body = serde_json::to_value(orders)
             .map_err(|e| KiteError::NotSent { message: format!("Could not encode the margin request: {e}") })?;
         self.send(KiteRequest::post("/margins/orders").json(body), Some(auth)).await
+    }
+
+    /// `POST /margins/basket` (JSON body). With `consider_positions = false`
+    /// Kite ignores the user's real positions and open orders, which gives a
+    /// standalone margin for paper orders (margins.md, basket margins).
+    pub async fn basket_margins(
+        &self,
+        auth: &KiteAuth,
+        orders: &[KiteMarginOrderParams],
+        consider_positions: bool,
+    ) -> Result<KiteBasketMargin, KiteError> {
+        let body = serde_json::to_value(orders)
+            .map_err(|e| KiteError::NotSent { message: format!("Could not encode the margin request: {e}") })?;
+        let req = KiteRequest::post("/margins/basket")
+            .query("consider_positions", if consider_positions { "true" } else { "false" })
+            .json(body);
+        self.send(req, Some(auth)).await
     }
 }
 
@@ -891,6 +957,18 @@ mod tests {
         .unwrap();
         assert_eq!(p.multiplier, 100);
         assert_eq!(p.buy_value, Some(51_230_000));
+    }
+
+    #[test]
+    fn basket_margin_reads_initial_and_final() {
+        let b: KiteBasketMargin = serde_json::from_value(serde_json::json!({
+            "initial": { "type": "", "span": 66832.5, "exposure": 29151.25, "total": 96504.97 },
+            "final": { "type": "", "span": 7788.0, "total": 34786.72 },
+            "orders": []
+        }))
+        .unwrap();
+        assert_eq!(b.initial.total, 9_650_497);
+        assert_eq!(b.final_margin.total, 3_478_672);
     }
 
     #[test]

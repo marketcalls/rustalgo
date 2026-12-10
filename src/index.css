@@ -5,7 +5,7 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
-  Design tokens for Algo App. Our own values (oklch).
+  Design tokens for RustAlgo. Our own values (oklch).
   Light is the default theme. Dark is optional and persisted in localStorage.
   Mode colours (mode-live, mode-paper) are separate from P&L and side colours.
 */

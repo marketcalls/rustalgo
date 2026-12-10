@@ -87,7 +87,7 @@ export function InstrumentsPage() {
         </Chip>
         <div className="ml-auto flex items-center gap-2">
           {!isSessionActive(session) && <span className="text-xs text-muted-foreground">Downloading needs an active Kite session.</span>}
-          <Button disabled={running || starting} onClick={() => void onDownload()}>
+          <Button disabled={running || starting || !isSessionActive(session)} onClick={() => void onDownload()}>
             {running || starting ? "Downloading" : "Download now"}
           </Button>
         </div>
@@ -231,9 +231,9 @@ export function InstrumentsPage() {
                   <TableCell>
                     {r.brexchange}:{r.brsymbol}
                   </TableCell>
-                  <TableCell>{r.name ?? ""}</TableCell>
+                  <TableCell>{r.name ?? "--"}</TableCell>
                   <TableCell>{r.instrumentType}</TableCell>
-                  <TableCell className="tabular-nums">{r.expiry ?? ""}</TableCell>
+                  <TableCell className="tabular-nums">{r.expiry ?? "--"}</TableCell>
                   <TableCell className="text-right">
                     <Num text={r.strikeText ?? "--"} />
                   </TableCell>

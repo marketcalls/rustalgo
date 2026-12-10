@@ -185,7 +185,8 @@ pub struct BrokerConfigView {
 }
 
 /// Arguments of `save_broker_config`. Blank `apiSecret` keeps the saved value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` is written by hand: the secret prints only as set or unset.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveBrokerConfig {
     #[serde(default)]
@@ -195,6 +196,17 @@ pub struct SaveBrokerConfig {
     pub redirect_url: String,
     #[serde(default)]
     pub confirm_end_session: Option<bool>,
+}
+
+impl std::fmt::Debug for SaveBrokerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SaveBrokerConfig")
+            .field("api_key", &self.api_key.as_deref().map(crate::db::settings::mask_api_key))
+            .field("api_secret", &if self.api_secret.as_deref().is_some_and(|s| !s.is_empty()) { "set" } else { "unset" })
+            .field("redirect_url", &self.redirect_url)
+            .field("confirm_end_session", &self.confirm_end_session)
+            .finish()
+    }
 }
 
 // ---------------------------------------------------------------------------

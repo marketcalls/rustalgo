@@ -285,6 +285,13 @@ impl LatestStore {
         out
     }
 
+    fn reset_window(&self, id: usize, token: u32) {
+        let mut inner = self.inner.lock();
+        if let Some(w) = inner.consumers.get_mut(id).and_then(|c| c.windows.as_mut()) {
+            w.remove(&token);
+        }
+    }
+
     /// Consumer names (diagnostics).
     pub fn consumer_names(&self) -> Vec<&'static str> {
         self.inner.lock().consumers.iter().map(|c| c.name).collect()
@@ -307,6 +314,13 @@ impl TickConsumer {
     /// Takes this consumer's dirty tokens.
     pub fn drain(&self) -> Vec<Drained> {
         self.store.drain_consumer(self.id)
+    }
+
+    /// Forgets the min and max collected for `token` so far. The paper engine
+    /// calls it when an order is accepted, so prices printed before the order
+    /// existed can never trigger it.
+    pub fn reset_window(&self, token: u32) {
+        self.store.reset_window(self.id, token);
     }
 }
 
@@ -409,11 +423,16 @@ mod tests {
         assert!(paper.drain().is_empty());
         s.apply(&pkt(ltp_packet(T, 120)), 5);
         assert_eq!(paper.drain()[0].window, Some((120, 120)));
+        // A reset forgets what was collected so far; later ticks start a new window.
+        s.apply(&pkt(ltp_packet(T, 50)), 4);
+        paper.reset_window(T);
+        s.apply(&pkt(ltp_packet(T, 140)), 5);
+        assert_eq!(paper.drain()[0].window, Some((140, 140)));
         // The UI consumer still has its own dirty token and no window.
         let u = ui.drain();
         assert_eq!(u.len(), 1);
         assert_eq!(u[0].window, None);
-        assert_eq!(u[0].slot.ltp_paise, 120);
+        assert_eq!(u[0].slot.ltp_paise, 140);
         // Removing a token clears pending state.
         s.apply(&pkt(ltp_packet(T, 125)), 6);
         s.remove(T);

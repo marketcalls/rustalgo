@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export function TopBar() {
   return (
     <header className="flex h-12 shrink-0 items-center gap-4 border-b bg-card px-4">
-      <span className="text-base font-semibold whitespace-nowrap">Algo App</span>
+      <span className="text-base font-semibold whitespace-nowrap">RustAlgo</span>
       <StatusChips />
       <div className="ml-auto flex items-center gap-3">
         <ModeToggle />

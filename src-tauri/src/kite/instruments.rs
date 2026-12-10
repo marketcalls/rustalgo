@@ -816,6 +816,43 @@ impl InstrumentService {
             )
         })
     }
+
+    /// The default dashboard instrument, ignoring any saved choice.
+    pub fn default_dashboard_instrument(&self) -> AppResult<SymbolRow> {
+        let index = self.index();
+        if index.is_empty() {
+            return Err(AppError::instruments_not_ready());
+        }
+        let today = self.inner.deps.clock.today_ist();
+        resolve_dashboard(&index, today).map(|r| r.to_symbol_row()).ok_or_else(|| {
+            AppError::not_found(
+                "No current CRUDEOIL future was found in the master contract. Download it again or pick a symbol.",
+            )
+        })
+    }
+
+    /// Saves the user's dashboard choice (settings `dashboard_instrument`,
+    /// `EXCHANGE:SYMBOL`). `None` clears it, so the default CRUDEOIL future is
+    /// used again. Returns the instrument the dashboard now shows.
+    pub async fn set_dashboard_instrument(&self, item: Option<InstrumentRef>) -> AppResult<SymbolRow> {
+        match item {
+            Some(r) => {
+                let rec = self.resolve(&r)?;
+                let value = format!("{}:{}", rec.exchange, rec.symbol);
+                let now = self.inner.deps.clock.now_utc_ms();
+                self.inner.deps.db.set_setting(keys::DASHBOARD_INSTRUMENT, value, now).await?;
+                Ok(rec.to_symbol_row())
+            }
+            None => {
+                self.inner
+                    .deps
+                    .db
+                    .write(|tx| crate::db::settings::delete(tx, keys::DASHBOARD_INSTRUMENT))
+                    .await?;
+                self.dashboard_instrument().await
+            }
+        }
+    }
 }
 
 /// Default dashboard instrument for a date: the nearest MCX CRUDEOIL future

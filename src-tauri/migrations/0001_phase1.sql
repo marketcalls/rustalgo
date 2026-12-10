@@ -1,4 +1,4 @@
--- Algo App, Phase 1 schema (docs/phase1-spec.md section 11).
+-- RustAlgo, Phase 1 schema (docs/phase1-spec.md section 11).
 -- Applied once by the migration runner in src/db/mod.rs inside a single transaction.
 -- All money columns are integer paise. All *_ms columns are UTC epoch milliseconds.
 

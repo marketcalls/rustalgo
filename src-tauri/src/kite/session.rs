@@ -85,7 +85,9 @@ enum Msg {
     CancelLogin { reply: ViewReply },
     Logout { reply: ViewReply },
     SaveConfig { args: SaveBrokerConfig, reply: oneshot::Sender<AppResult<BrokerConfigView>> },
-    TokenRejected { generation: u64 },
+    /// `verdict` (feed handshake only) receives `true` when the profile check
+    /// passed and `false` when it failed.
+    TokenRejected { generation: u64, verdict: Option<oneshot::Sender<bool>> },
     Trigger,
     ExpiryDue { generation: u64 },
     ExchangeDone { epoch: u64, api_key: String, result: Result<KiteSessionData, ExchangeError> },
@@ -329,7 +331,20 @@ impl SessionHandle {
     /// `generation`. The actor confirms once with `/user/profile`, then ends the
     /// session (`expired`, alert "Your Kite session ended. Log in again.").
     pub fn report_token_rejected(&self, generation: u64) {
-        let _ = self.send(Msg::TokenRejected { generation });
+        let _ = self.send(Msg::TokenRejected { generation, verdict: None });
+    }
+
+    /// The WebSocket handshake was refused with 403 under `generation`. Same
+    /// check as [`SessionHandle::report_token_rejected`], but the feed learns
+    /// the verdict: `true` means the token is valid and Kite refuses the socket
+    /// for another reason (for example the 3 connection limit), so the feed
+    /// stops retrying. Once a generation is confirmed valid after a feed
+    /// refusal, later feed refusals of that generation get `true` without
+    /// another profile call. The receiver is dropped when the check is moot.
+    pub fn report_feed_rejected(&self, generation: u64) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.send(Msg::TokenRejected { generation, verdict: Some(tx) });
+        rx
     }
 
     /// A triggering event (user action, main window focus). When `unverified`,
@@ -364,6 +379,10 @@ struct Actor {
     startup_waiters: Vec<ViewReply>,
     verify_in_flight: bool,
     confirm_in_flight: bool,
+    /// Feed refusals waiting for the profile check in flight.
+    confirm_waiters: Vec<oneshot::Sender<bool>>,
+    /// Generation whose profile check passed after a feed refusal.
+    feed_confirmed_valid: Option<u64>,
     expiry_timer: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
@@ -381,6 +400,8 @@ impl Actor {
             startup_waiters: Vec::new(),
             verify_in_flight: false,
             confirm_in_flight: false,
+            confirm_waiters: Vec::new(),
+            feed_confirmed_valid: None,
             expiry_timer: None,
         }
     }
@@ -443,7 +464,7 @@ impl Actor {
                 let r = self.on_save_config(args).await;
                 let _ = reply.send(r);
             }
-            Msg::TokenRejected { generation } => self.on_token_rejected(generation),
+            Msg::TokenRejected { generation, verdict } => self.on_token_rejected(generation, verdict),
             Msg::Trigger => self.on_trigger().await,
             Msg::ExpiryDue { generation } => self.on_expiry(generation).await,
             Msg::ExchangeDone { epoch, api_key, result } => self.on_exchange_done(epoch, api_key, result).await,
@@ -959,8 +980,11 @@ impl Actor {
             let _ = w.send(Err(AppError::validation("The login was cancelled by a logout.")));
         }
         let auth = self.h.shared.auth.load_full().or_else(|| self.stored.clone());
-        // Stop the feed first (SessionEnded), then tell Kite.
+        // Stop the feed first (SessionEnded), then delete the stored token and
+        // the session row before the network call: if the app is closed while
+        // Kite is slow to answer, the next launch must not log back in.
         self.end_session(SessionEndReason::Logout);
+        self.clear_stored_session().await;
         let mut message = None;
         if let Some(auth) = auth {
             match self.deps().kite.delete_session(&auth).await {
@@ -975,7 +999,6 @@ impl Actor {
                 }
             }
         }
-        self.clear_stored_session().await;
         let v = self.logged_out_view(message);
         self.set_view(v.clone());
         Ok(v)
@@ -998,11 +1021,25 @@ impl Actor {
         self.deps().bus.alert(None, Severity::Warning, SESSION_EXPIRED_MESSAGE, None);
     }
 
-    fn on_token_rejected(&mut self, generation: u64) {
-        if generation != self.generation() || self.state() != SessionState::Active || self.confirm_in_flight {
+    fn on_token_rejected(&mut self, generation: u64, verdict: Option<oneshot::Sender<bool>>) {
+        if generation != self.generation() || self.state() != SessionState::Active {
             return;
         }
-        let Ok(auth) = self.h.auth() else { return };
+        if let Some(v) = verdict {
+            if self.feed_confirmed_valid == Some(generation) {
+                // Already confirmed for this generation: no second profile call.
+                let _ = v.send(true);
+                return;
+            }
+            self.confirm_waiters.push(v);
+        }
+        if self.confirm_in_flight {
+            return;
+        }
+        let Ok(auth) = self.h.auth() else {
+            self.confirm_waiters.clear();
+            return;
+        };
         self.confirm_in_flight = true;
         let kite = self.deps().kite.clone();
         let tx = self.h.tx.clone();
@@ -1014,8 +1051,16 @@ impl Actor {
 
     async fn on_confirm_done(&mut self, generation: u64, result: Result<KiteProfile, KiteError>) {
         self.confirm_in_flight = false;
+        let waiters = std::mem::take(&mut self.confirm_waiters);
         if generation != self.generation() || self.state() != SessionState::Active {
             return;
+        }
+        let valid = result.is_ok();
+        if valid && !waiters.is_empty() {
+            self.feed_confirmed_valid = Some(generation);
+        }
+        for w in waiters {
+            let _ = w.send(valid);
         }
         match result {
             Err(e) if e.is_session_dead() => {

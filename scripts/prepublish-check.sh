@@ -7,8 +7,10 @@
 #
 # Usage:
 #   scripts/prepublish-check.sh            report problems, exit 1 if any
-#   scripts/prepublish-check.sh --unstage  remove offending files from the index
-#                                          (working copies are kept), exit 0
+#   scripts/prepublish-check.sh --unstage  hold back offending changes: the index
+#                                          entry goes back to the last commit (a new
+#                                          file is dropped from the index); working
+#                                          copies are kept, exit 0
 set -u
 
 unstage=0
@@ -43,8 +45,13 @@ done < <(git ls-files --cached)
 
 # Content rules, applied to the indexed (staged) version of text files.
 # A Windows drive-absolute path (a drive letter, a colon, then a slash or
-# backslash) reveals the layout of the local machine.
-git grep --cached -lIE '(^|[^A-Za-z0-9_])[A-Za-z]:[\\/]' 2>/dev/null |
+# backslash) reveals the layout of the local machine. A drive letter right after
+# a slash is a file:/// URL used in tests and is allowed.
+git grep --cached -lIE '(^|[^A-Za-z0-9_/])[A-Za-z]:[\\/]' 2>/dev/null |
+  while IFS= read -r f; do flag "$f" "local absolute path"; done
+
+# Git Bash and WSL forms of the same paths.
+git grep --cached -lIE '(^|[^A-Za-z0-9_.])/(mnt/)?[a-z]/Users/' 2>/dev/null |
   while IFS= read -r f; do flag "$f" "local absolute path"; done
 
 git grep --cached -lIiE '(api_secret|apisecret|access_token|accesstoken)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9]{16,}["'"'"']' 2>/dev/null |
@@ -65,9 +72,9 @@ done
 
 if [ "$unstage" -eq 1 ]; then
   cut -f1 "$report" | sort -u | while IFS= read -r f; do
-    git rm --cached -q -- "$f"
+    git reset -q -- "$f"
   done
-  echo "prepublish-check: offending files removed from the index (working copies kept)"
+  echo "prepublish-check: offending changes held back from the index (working copies kept)"
   exit 0
 fi
 

@@ -1,7 +1,7 @@
 //! Checks that the real-row fixture reads into `KiteInstrumentRow` by header
 //! name and covers the cases the symbol transform tests need (spec section 5).
 
-use algo_app_lib::symbols::transform::KiteInstrumentRow;
+use rustalgo_lib::symbols::transform::KiteInstrumentRow;
 
 fn fixture_rows() -> Vec<KiteInstrumentRow> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/instruments_sample.csv");

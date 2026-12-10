@@ -27,7 +27,7 @@ import { toastPlaceResult } from "@/lib/orderResult";
 import { PRICE_TYPES, checkOrder, needsPrice, needsTrigger, quantityHint, type InstrumentRules } from "@/lib/orderRules";
 import type { Mode, OrderChanges, OrderRow, PriceType, Product } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
+import { instrumentsReady, useApp } from "@/stores/app";
 import { toast, toastError } from "@/stores/toasts";
 
 interface ModifyValues {
@@ -105,7 +105,9 @@ export function ModifyOrderDialog({
   mode: Mode;
   onClose: () => void;
 }) {
-  const { data: inst, isPending: instLoading } = useInstrument(row.symbolMapped ? row.symbol : undefined, row.exchange);
+  // isLoading, not isPending: a disabled query (master contract not loaded) stays pending forever.
+  const { data: inst, isLoading: instLoading } = useInstrument(row.symbolMapped ? row.symbol : undefined, row.exchange);
+  const rulesReady = instrumentsReady(useApp((s) => s.instruments));
   const [confirming, setConfirming] = useState<OrderChanges | null>(null);
   const [sending, setSending] = useState(false);
   const schema = useMemo(() => modifySchema(row, inst ?? undefined), [row, inst]);
@@ -212,12 +214,17 @@ export function ModifyOrderDialog({
               </p>
             )}
             {row.symbolMapped && instLoading && <p className="text-xs text-muted-foreground">Loading instrument rules</p>}
+            {row.symbolMapped && !rulesReady && (
+              <p className="text-xs text-muted-foreground">
+                The master contract is not loaded, so lot and tick checks are left to the broker.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="mod-qty">{row.exchange === "MCX" ? "Quantity (lots)" : "Quantity"}</Label>
-                <Input id="mod-qty" inputMode="numeric" className="text-right tabular-nums" aria-invalid={!!errors.quantity} {...register("quantity")} />
+                <Input id="mod-qty" inputMode="numeric" className="text-right tabular-nums" aria-invalid={!!errors.quantity} aria-describedby={errors.quantity ? "mod-qty-error" : undefined} {...register("quantity")} />
                 {inst && <p className="text-xs text-muted-foreground">{quantityHint(inst, parseQty(qtyText ?? ""))}</p>}
-                {errors.quantity && <p className="text-xs text-loss">{errors.quantity.message}</p>}
+                {errors.quantity && <p id="mod-qty-error" className="text-xs text-loss">{errors.quantity.message}</p>}
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="mod-type">Price type</Label>
@@ -232,15 +239,15 @@ export function ModifyOrderDialog({
               {needsPrice(priceType) && (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="mod-price">Price</Label>
-                  <Input id="mod-price" inputMode="decimal" className="text-right tabular-nums" aria-invalid={!!errors.price} {...register("price")} />
-                  {errors.price && <p className="text-xs text-loss">{errors.price.message}</p>}
+                  <Input id="mod-price" inputMode="decimal" className="text-right tabular-nums" aria-invalid={!!errors.price} aria-describedby={errors.price ? "mod-price-error" : undefined} {...register("price")} />
+                  {errors.price && <p id="mod-price-error" className="text-xs text-loss">{errors.price.message}</p>}
                 </div>
               )}
               {needsTrigger(priceType) && (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="mod-trigger">Trigger price</Label>
-                  <Input id="mod-trigger" inputMode="decimal" className="text-right tabular-nums" aria-invalid={!!errors.trigger} {...register("trigger")} />
-                  {errors.trigger && <p className="text-xs text-loss">{errors.trigger.message}</p>}
+                  <Input id="mod-trigger" inputMode="decimal" className="text-right tabular-nums" aria-invalid={!!errors.trigger} aria-describedby={errors.trigger ? "mod-trigger-error" : undefined} {...register("trigger")} />
+                  {errors.trigger && <p id="mod-trigger-error" className="text-xs text-loss">{errors.trigger.message}</p>}
                 </div>
               )}
             </div>

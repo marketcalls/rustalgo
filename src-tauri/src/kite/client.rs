@@ -181,7 +181,10 @@ fn body_excerpt(body: &[u8]) -> String {
 
 /// Classifies an HTTP status and body into the `data` member or a [`KiteError`].
 ///
-/// Rules (spec section 4 item 10): 403 or `TokenException` is `SessionDead`;
+/// Rules (spec section 4 item 10): `TokenException`, or a 403 without a
+/// readable `error_type`, is `SessionDead`. A 403 with another `error_type`
+/// (for example `PermissionException` for historical data without the add-on)
+/// is `Rejected`, so the UI shows Kite's text and no session check runs.
 /// 429 is `RateLimited`; 5xx is `Transient` (or `Unknown` for order writes,
 /// decided by the caller); other 4xx with an envelope is `Rejected`;
 /// 2xx must carry `status: success`.
@@ -190,7 +193,7 @@ pub fn classify_response(status: u16, body: &[u8]) -> Result<serde_json::Value, 
     let error_type = envelope.as_ref().and_then(|e| e.error_type.clone()).unwrap_or_default();
     let kite_message = envelope.as_ref().and_then(|e| e.message.clone()).filter(|m| !m.trim().is_empty());
 
-    if status == 403 || error_type == "TokenException" {
+    if error_type == "TokenException" || (status == 403 && error_type.is_empty()) {
         return Err(KiteError::SessionDead {
             message: kite_message.unwrap_or_else(|| format!("HTTP {status}: the session is no longer valid.")),
         });
@@ -255,7 +258,9 @@ impl RateLimiter {
     pub fn per_second(per_second: u32) -> Self {
         let per_second = per_second.max(1);
         Self {
-            min_interval: Duration::from_millis(1000 / per_second as u64),
+            // Ceiling division: 3 per second spaces calls 333,334 us apart, so
+            // four calls can never start inside one second.
+            min_interval: Duration::from_micros(1_000_000u64.div_ceil(u64::from(per_second))),
             next_free: AsyncMutex::new(Instant::now()),
         }
     }
@@ -432,7 +437,7 @@ impl KiteClient {
             .use_rustls_tls()
             .connect_timeout(timeouts::CONNECT)
             .gzip(true)
-            .user_agent(concat!("AlgoApp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("RustAlgo/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| AppError::internal("Could not create the HTTP client.").with_detail(e.to_string()))?;
         Ok(Self {
@@ -615,6 +620,17 @@ mod tests {
         assert!(Instant::now() - t0 >= Duration::from_millis(1000));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn limiter_three_per_second_never_fits_four_in_one_second() {
+        let l = RateLimiter::per_second(3);
+        let t0 = Instant::now();
+        for _ in 0..4 {
+            l.acquire().await;
+        }
+        // The fourth call starts strictly after one second from the first.
+        assert!(Instant::now() - t0 > Duration::from_millis(1000));
+    }
+
     #[test]
     fn errors_map_to_app_kinds() {
         let e: AppError = KiteError::SessionDead { message: "x".into() }.into();
@@ -645,6 +661,24 @@ mod tests {
         // TokenException with an unusual status.
         let e = classify_response(400, br#"{"status":"error","message":"x","error_type":"TokenException"}"#).unwrap_err();
         assert!(e.is_session_dead());
+    }
+
+    #[test]
+    fn classifier_403_permission_is_rejected_not_session_dead() {
+        let e = classify_response(
+            403,
+            br#"{"status":"error","message":"Insufficient permission for that call.","error_type":"PermissionException"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            KiteError::Rejected {
+                error_type: "PermissionException".into(),
+                message: "Insufficient permission for that call.".into()
+            }
+        );
+        // A 403 envelope without an error_type still means the session is gone.
+        assert!(classify_response(403, br#"{"status":"error","message":"x"}"#).unwrap_err().is_session_dead());
     }
 
     #[test]

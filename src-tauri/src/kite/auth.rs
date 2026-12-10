@@ -114,13 +114,11 @@ fn norm_path(p: &str) -> &str {
 /// True when `url` starts with the configured redirect URL (used by the login
 /// window's navigation handler). Compared on parsed parts: scheme, host (case
 /// insensitive), port and path (the redirect path, with or without a trailing
-/// slash, or a sub path of it). The query is ignored.
+/// slash, or a sub path of it). The query is ignored. There is no raw string
+/// prefix test: `/callbackx` or `/callback.evil` never match `/callback`.
 pub fn is_redirect(url: &str, redirect_url: &str) -> bool {
     if redirect_url.trim().is_empty() {
         return false;
-    }
-    if url.starts_with(redirect_url) {
-        return true;
     }
     let (Ok(u), Ok(r)) = (Url::parse(url), Url::parse(redirect_url.trim())) else { return false };
     if u.scheme() != r.scheme() || u.port_or_known_default() != r.port_or_known_default() {
@@ -254,6 +252,9 @@ mod tests {
         assert!(!is_redirect("http://127.0.0.1:5001/zerodha/callback", r));
         assert!(!is_redirect("http://127.0.0.1:5000/zerodha/other", r));
         assert!(!is_redirect("http://127.0.0.1:5000/zerodha/callbackx", "http://127.0.0.1:5000/zerodha/callback/"));
+        // No raw prefix match on the unparsed text.
+        assert!(!is_redirect("http://127.0.0.1:5000/zerodha/callbackx", r));
+        assert!(!is_redirect("http://127.0.0.1:5000/zerodha/callback.evil", r));
     }
 
     fn redirect(state: &str, status: &str, token: &str) -> RedirectParams {

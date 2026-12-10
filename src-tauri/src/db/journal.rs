@@ -127,6 +127,7 @@ pub fn is_journaled(e: &AppEvent) -> bool {
         | AppEvent::InstrumentsLoaded { .. }
         | AppEvent::MdStatusChanged(_)
         | AppEvent::OrderFrameReceived(_)
+        | AppEvent::OrderFrameUnreadable { .. }
         | AppEvent::ModeChanged { .. }
         | AppEvent::AppOrderIntent { .. }
         | AppEvent::AppOrderOutcome(_)
@@ -196,6 +197,12 @@ pub fn record_for_event(env: &Envelope) -> Option<JournalRecord> {
             if s.state == MdState::Backoff {
                 msg = format!("Feed state: reconnecting (attempt {}).", s.reconnect_attempt);
             }
+            if s.state == MdState::AuthRejected {
+                if let Some(m) = &s.message {
+                    msg.push(' ');
+                    msg.push_str(m);
+                }
+            }
             JournalRecord::new(mode, kind, severity, "feed", msg)
         }
         AppEvent::OrderFrameReceived(f) => JournalRecord::new(
@@ -217,6 +224,13 @@ pub fn record_for_event(env: &Envelope) -> Option<JournalRecord> {
             "orderId": f.order_id, "status": f.status, "tag": f.tag,
             "exchange": f.exchange, "tradingsymbol": f.tradingsymbol,
         })),
+        AppEvent::OrderFrameUnreadable { reason } => JournalRecord::new(
+            Some(Mode::Live),
+            kind,
+            Severity::Warning,
+            "orders",
+            format!("An order update from Kite could not be read; the orderbook is read again. {reason}"),
+        ),
         AppEvent::ModeChanged { from, to } => JournalRecord::new(
             Some(*to),
             kind,
@@ -292,7 +306,7 @@ fn md_word(s: MdState) -> &'static str {
         MdState::Connecting => "connecting",
         MdState::Live => "live",
         MdState::Backoff => "reconnecting",
-        MdState::AuthRejected => "rejected by Kite (session check requested)",
+        MdState::AuthRejected => "refused by Kite",
     }
 }
 
@@ -339,7 +353,18 @@ impl Journal {
         let mut inbox = self.bus.inbox("journal", filters::journal);
         let journal = self.clone();
         tauri::async_runtime::spawn(async move {
+            // `md:status` also changes with the subscription count; only a
+            // change of feed state (or reconnect attempt) is journaled. The
+            // feed starts idle, which needs no row.
+            let mut last_feed: (MdState, u32) = (MdState::Idle, 0);
             while let Some(env) = inbox.recv().await {
+                if let AppEvent::MdStatusChanged(s) = &env.event {
+                    let now = (s.state, s.reconnect_attempt);
+                    if now == last_feed {
+                        continue;
+                    }
+                    last_feed = now;
+                }
                 if let Some(rec) = record_for_event(&env) {
                     if let Err(e) = journal.append_at(env.at_ms, rec).await {
                         tracing::error!(kind = env.kind(), error = %e, "journal write failed");

@@ -1,6 +1,6 @@
-# Algo App: Phase 1 internal interfaces
+# RustAlgo: Phase 1 internal interfaces
 
-Status: foundation complete, feature bodies pending. Date: 2026-12-10.
+Status: integrated (all feature bodies implemented; section 4 lists the signatures as first agreed). Date: 2026-12-10.
 Companion to `phase1-spec.md` (the authoritative contract). This file describes the Rust handles and their methods, who owns which files, how modules call each other, the event names, and every deviation from the spec.
 
 Rules that apply to every file: no polling (see spec section 0), no icons or emoji, no en or em dashes, money in integer paise, secrets never cross IPC or reach logs, LIVE by default, light theme by default.
@@ -72,7 +72,7 @@ Every IPC type of spec section 12, camelCase. Optional fields are omitted when a
 
 ### secrets.rs
 
-`SecretStore` trait (`get`, `set`, `delete`), `KeyringStore` (service `AlgoApp`), `MemoryStore` (tests). `Secrets` (clone, redacted Debug): `os()`, `memory()`, `api_secret()`, `has_api_secret()`, `set_api_secret()`, `delete_api_secret()`, `access_token(api_key)` (only when issued for that key), `set_access_token(api_key, token)`, `delete_access_token()`. Payloads: `{purpose:"kite_api_secret", apiSecret}` and `{purpose:"kite_access_token", apiKey, accessToken}`. Values are `Zeroizing<String>`. Keyring calls block; use `spawn_blocking` on async paths.
+`SecretStore` trait (`get`, `set`, `delete`), `KeyringStore` (service `RustAlgo`), `MemoryStore` (tests). `Secrets` (clone, redacted Debug): `os()`, `memory()`, `api_secret()`, `has_api_secret()`, `set_api_secret()`, `delete_api_secret()`, `access_token(api_key)` (only when issued for that key), `set_access_token(api_key, token)`, `delete_access_token()`. Payloads: `{purpose:"kite_api_secret", apiSecret}` and `{purpose:"kite_access_token", apiKey, accessToken}`. Values are `Zeroizing<String>`. Keyring calls block; use `spawn_blocking` on async paths.
 
 ### state.rs
 
@@ -80,11 +80,11 @@ Every IPC type of spec section 12, camelCase. Optional fields are omitted when a
 
 ### logging.rs
 
-`init(log_dir)`: daily rolling file `algo-app.log.YYYY-MM-DD` in the Tauri app log dir (plus stderr in debug builds), level from `ALGO_APP_LOG` (default `info`). Every line passes through `redact()`, which hides values of `access_token`, `request_token`, `api_secret`, `checksum`, `enctoken`, `public_token`, `refresh_token` (and camelCase forms) and `token key:value` header values.
+`init(log_dir)`: daily rolling file `rustalgo.log.YYYY-MM-DD` in the Tauri app log dir (plus stderr in debug builds), level from `RUSTALGO_LOG` (default `info`). Every line passes through `redact()`, which hides values of `access_token`, `request_token`, `api_secret`, `checksum`, `enctoken`, `public_token`, `refresh_token` (and camelCase forms) and `token key:value` header values.
 
 ### lib.rs
 
-`run()`: logging, `build_state` (DB, bus, UI emitter, journal mirror, handles in dependency order: session, instruments, paper, market, books, orders), `manage(AppState)`, window title, then a background `startup` task (instrument index from DB, then session reuse). Main window focus calls `SessionHandle::on_trigger()` (the allowed retry trigger for an unverified session). Registers all 29 commands of spec section 12.
+`run()`: logging, `build_state` (DB, bus, UI emitter, journal mirror, handles in dependency order: session, instruments, paper, market, books, orders), `manage(AppState)`, window title, then a background `startup` task (instrument index from DB, then session reuse). Main window focus calls `SessionHandle::on_trigger()` (the allowed retry trigger for an unverified session). Registers all 29 commands of spec section 12 plus `set_dashboard_instrument` (deviation 13).
 
 ## 4. Feature interfaces (signatures in place, bodies pending)
 
@@ -195,6 +195,10 @@ Handle methods called by commands return `AppError::not_implemented(...)` until 
 10. **Window focus as a trigger:** the main window gaining focus calls `SessionHandle::on_trigger()`, which may retry an `unverified` session once (spec section 3 step 3 allows "app focus").
 11. **Capabilities**: `core:default` plus explicit `core:event:allow-listen`, `allow-unlisten`, `allow-emit`, `allow-emit-to`, `core:window:allow-set-title`, `allow-set-focus`, `allow-is-focused`, for the `main` window only. The `kite-login` window is in no capability.
 12. **Paper market attach:** `PaperHandle::attach_market(market)` is called after construction because the market facade is created after the paper handle.
+13. **Extra command `set_dashboard_instrument { item: {symbol, exchange} | null }`** returns `SymbolRow` (added at integration). It saves the user's dashboard choice in settings `dashboard_instrument` (`EXCHANGE:SYMBOL`); `null` deletes it, so `get_dashboard_instrument` falls back to the nearest CRUDEOIL future. Reason: the spec lets the user switch the dashboard instrument through search, and the backend subscribes the dashboard instrument after every master contract load, so the choice must live in the backend to stay consistent across restarts. The UI still moves its own `dashboardView` subscription when the user switches. `ipc.ts` wrapper: `setDashboardInstrument(item)`.
+14. **Crate types** are `cdylib` and `rlib` (no `staticlib`): the static library is only needed for iOS and cost about 230 MB of disk and link time per debug build on this Windows machine.
+15. **Journal of feed status:** `md:status` is also published when the subscription count changes; the journal mirror writes a row only when the feed state or reconnect attempt changes.
+16. **Dev aid:** the ignored test `tests/instruments_full_import.rs` accepts `ALGO_IMPORT_INTO=<db file>` to import the dump into that database instead of a temporary one (used to seed an app database for a local smoke run).
 
 ## 9. Tests in place
 

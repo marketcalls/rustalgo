@@ -1,5 +1,7 @@
 // Orderbook table with Modify and Cancel on working orders. In LIVE both
 // actions confirm; in PAPER cancel is immediate and modify opens the dialog.
+// Cover orders (variety co) are not handled in Phase 1: they show no actions
+// and a short note instead (manage them in Kite).
 
 import { useState } from "react";
 
@@ -118,18 +120,20 @@ export function OrdersTable({ rows, mode, compact }: { rows: OrderRow[]; mode: M
                 </TableCell>
                 {!compact && (
                   <TableCell className="max-w-64 truncate text-xs text-muted-foreground" title={r.statusMessage}>
-                    {r.statusMessage ?? ""}
+                    {r.statusMessage ?? "--"}
                   </TableCell>
                 )}
                 <TableCell className="font-mono text-xs">{r.orderId}</TableCell>
                 {!compact && (
                   <TableCell className="font-mono text-xs">
-                    {r.tag ?? ""}
+                    {r.tag ?? "--"}
                     {r.appOrder && <span className="ml-1 font-sans text-muted-foreground">(App)</span>}
                   </TableCell>
                 )}
                 <TableCell>
-                  {working ? (
+                  {working && r.variety === "co" ? (
+                    <span className="text-xs text-muted-foreground">Cover order: manage it in Kite</span>
+                  ) : working ? (
                     <div className="flex gap-1">
                       <Button size="sm" variant="outline" className="h-7" disabled={busyId === r.orderId} onClick={() => setModifying(r)}>
                         Modify

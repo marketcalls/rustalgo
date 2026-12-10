@@ -82,6 +82,12 @@ pub fn validate_redirect_url(input: &str) -> AppResult<String> {
             "The redirect URL must start with http:// or https://. {REDIRECT_URL_HELP}"
         )));
     }
+    // A redirect on a Kite host would capture the login pages themselves.
+    if parsed.host_str().is_some_and(crate::kite::login_window::is_kite_host) {
+        return Err(AppError::validation(format!(
+            "The redirect URL cannot be a Zerodha or Kite address. {REDIRECT_URL_HELP}"
+        )));
+    }
     Ok(s.to_string())
 }
 
@@ -167,6 +173,8 @@ mod tests {
         assert!(validate_redirect_url(DEFAULT_REDIRECT_URL).is_ok());
         assert!(validate_redirect_url("ftp://x/y").is_err());
         assert!(validate_redirect_url("not a url").is_err());
+        assert!(validate_redirect_url("https://kite.zerodha.com/connect/finish").is_err());
+        assert!(validate_redirect_url("https://api.kite.trade/cb").is_err());
     }
 
     #[tokio::test]

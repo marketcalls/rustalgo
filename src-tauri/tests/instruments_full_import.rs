@@ -6,17 +6,18 @@
 //!
 //! Parses, transforms and imports the whole dump into a temporary SQLite file
 //! through the same staging and swap path the app uses, then prints row counts
-//! per exchange, skip counts and timings.
+//! per exchange, skip counts and timings. It always writes to a temporary
+//! database: the app's own database is seeded only by the app itself.
 
 use std::time::Instant;
 
-use algo_app_lib::clock::SystemClock;
-use algo_app_lib::db;
-use algo_app_lib::kite::instruments::{
+use rustalgo_lib::clock::SystemClock;
+use rustalgo_lib::db;
+use rustalgo_lib::kite::instruments::{
     begin_load, import_records, load_all, load_index_map, maybe_gunzip, parse_dump, LoadOrigin,
 };
-use algo_app_lib::symbols::transform::transform_rows;
-use algo_app_lib::symbols::InstrumentIndex;
+use rustalgo_lib::symbols::transform::transform_rows;
+use rustalgo_lib::symbols::InstrumentIndex;
 use rusqlite::Connection;
 
 #[test]
@@ -26,7 +27,7 @@ fn full_dump_import() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("algo.sqlite");
     let mut conn = Connection::open(&db_path).unwrap();
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;").unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;").unwrap();
     db::migrate(&mut conn, 0).unwrap();
 
     let t0 = Instant::now();
@@ -46,8 +47,9 @@ fn full_dump_import() {
 
     let t3 = Instant::now();
     let clock = SystemClock;
-    let load_id = begin_load(&conn, LoadOrigin::Test, 0).unwrap();
-    let report = import_records(&mut conn, load_id, &out, bytes, 0, &clock).unwrap();
+    let started_ms = chrono::Utc::now().timestamp_millis();
+    let load_id = begin_load(&conn, LoadOrigin::Test, started_ms).unwrap();
+    let report = import_records(&mut conn, load_id, &out, bytes, started_ms, &clock).unwrap();
     let t_import = t3.elapsed();
 
     let t4 = Instant::now();
@@ -77,6 +79,13 @@ fn full_dump_import() {
     );
 
     assert_eq!(index.len() as u64, report.rows_imported);
+    assert!(report.rows_imported > 50_000, "the sanity floor of the import is 50,000 rows");
+    // Spot checks against known rows of the December 2026 dump.
+    if let Some(crude) = index.by_broker("MCX", "CRUDEOIL26DECFUT") {
+        assert_eq!(crude.symbol, "CRUDEOIL18DEC26FUT");
+        assert_eq!(crude.exchange, "MCX");
+    }
+    assert!(index.get("NSE_INDEX", "NIFTY").is_some(), "NIFTY index row");
     assert_eq!(report.rows_imported + report.skipped.iter().map(|(_, c)| c).sum::<u64>(), report.rows_total);
     assert!(index.nearest_future("MCX", "CRUDEOIL", chrono::Utc::now().date_naive()).is_some());
 }

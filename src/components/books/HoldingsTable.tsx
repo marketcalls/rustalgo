@@ -39,7 +39,7 @@ export function HoldingsTable({ rows, mode }: { rows: HoldingRow[]; mode: Mode }
                 {!h.symbolMapped && <span className="ml-1 text-xs text-muted-foreground">(Kite symbol)</span>}
               </TableCell>
               <TableCell>{h.exchange}</TableCell>
-              <TableCell className="font-mono text-xs">{h.isin ?? ""}</TableCell>
+              <TableCell className="font-mono text-xs">{h.isin ?? "--"}</TableCell>
               <TableCell className="text-right">
                 <Count n={h.quantity} />
               </TableCell>

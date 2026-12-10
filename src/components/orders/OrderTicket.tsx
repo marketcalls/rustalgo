@@ -107,9 +107,13 @@ function toRequest(inst: SymbolRow, v: TicketValues): OrderRequest {
   return req;
 }
 
-function FieldError({ message }: { message?: string }) {
+function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
-  return <p className="text-xs text-loss">{message}</p>;
+  return (
+    <p id={id} className="text-xs text-loss">
+      {message}
+    </p>
+  );
 }
 
 export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: SymbolRow }) {
@@ -244,9 +248,10 @@ export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: Sym
       </div>
       <form className="flex flex-col gap-3 p-3" onSubmit={onSubmit} noValidate>
         <div className="flex flex-col gap-1.5">
-          <Label>Symbol</Label>
+          {changing ? <Label htmlFor="ticket-symbol">Symbol</Label> : <span className="text-sm font-medium">Symbol</span>}
           {changing ? (
             <SymbolSearch
+              id="ticket-symbol"
               autoFocus
               tradableOnly
               onSelect={(r) => {
@@ -290,9 +295,9 @@ export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: Sym
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="ticket-qty">{inst?.exchange === "MCX" ? "Quantity (lots)" : "Quantity"}</Label>
-            <Input id="ticket-qty" inputMode="numeric" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.quantity} {...register("quantity")} />
+            <Input id="ticket-qty" inputMode="numeric" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.quantity} aria-describedby={errors.quantity ? "ticket-qty-error" : undefined} {...register("quantity")} />
             <p className="text-xs text-muted-foreground">{quantityHint(inst, parseQty(qtyText ?? ""))}</p>
-            <FieldError message={errors.quantity?.message} />
+            <FieldError id="ticket-qty-error" message={errors.quantity?.message} />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="ticket-type">Price type</Label>
@@ -306,14 +311,14 @@ export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: Sym
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="ticket-product">Product</Label>
-            <NativeSelect id="ticket-product" disabled={disabled} aria-invalid={!!errors.product} {...register("product")}>
+            <NativeSelect id="ticket-product" disabled={disabled} aria-invalid={!!errors.product} aria-describedby={errors.product ? "ticket-product-error" : undefined} {...register("product")}>
               {products.map((p) => (
                 <option key={p} value={p}>
                   {p}
                 </option>
               ))}
             </NativeSelect>
-            <FieldError message={errors.product?.message} />
+            <FieldError id="ticket-product-error" message={errors.product?.message} />
           </div>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm leading-none font-medium">Tick size</span>
@@ -324,7 +329,7 @@ export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: Sym
           {needsPrice(priceType) && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ticket-price">Price</Label>
-              <Input id="ticket-price" inputMode="decimal" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.price} {...register("price")} />
+              <Input id="ticket-price" inputMode="decimal" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.price} aria-describedby={errors.price ? "ticket-price-error" : undefined} {...register("price")} />
               {sidePrice !== undefined && inst && (
                 <button
                   type="button"
@@ -335,14 +340,14 @@ export function OrderTicket({ dashboardInstrument }: { dashboardInstrument?: Sym
                   Use {action === "BUY" ? (bestBid !== undefined ? "best bid" : "LTP") : bestAsk !== undefined ? "best ask" : "LTP"} {formatPaise(sidePrice)}
                 </button>
               )}
-              <FieldError message={errors.price?.message} />
+              <FieldError id="ticket-price-error" message={errors.price?.message} />
             </div>
           )}
           {needsTrigger(priceType) && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ticket-trigger">Trigger price</Label>
-              <Input id="ticket-trigger" inputMode="decimal" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.trigger} {...register("trigger")} />
-              <FieldError message={errors.trigger?.message} />
+              <Input id="ticket-trigger" inputMode="decimal" className="text-right tabular-nums" disabled={disabled} aria-invalid={!!errors.trigger} aria-describedby={errors.trigger ? "ticket-trigger-error" : undefined} {...register("trigger")} />
+              <FieldError id="ticket-trigger-error" message={errors.trigger?.message} />
             </div>
           )}
         </div>

@@ -94,7 +94,7 @@ impl MarketDataHandle {
             latest: handle.inner.latest.clone(),
             status: handle.inner.status.clone(),
             desired: Arc::new(move || desired_subs.lock().desired()),
-            on_auth_rejected: Arc::new(move |generation| session.report_token_rejected(generation)),
+            on_auth_rejected: Arc::new(move |generation| session.report_feed_rejected(generation)),
             db: Some(d.db.clone()),
             ws_url: WS_URL.to_string(),
         };
@@ -148,6 +148,12 @@ impl MarketDataHandle {
             }
             Err(e) => tracing::info!(error = %e, "no dashboard instrument to subscribe"),
         }
+    }
+
+    /// A triggering event (main window focus): the feed tries once more when it
+    /// stopped because Kite refused the socket of a valid session.
+    pub fn retry_feed(&self) {
+        self.inner.ticker.send(TickerCommand::Retry);
     }
 
     /// The conflated store (consumers call `register`).

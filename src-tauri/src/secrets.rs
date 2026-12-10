@@ -1,6 +1,6 @@
 //! OS credential store wrapper (spec sections 4 and 14).
 //!
-//! Service `AlgoApp`, accounts:
+//! Service `RustAlgo`, accounts:
 //! - `kite_api_secret`: `{ "purpose": "kite_api_secret", "apiSecret": "..." }`
 //! - `kite_access_token`: `{ "purpose": "kite_access_token", "apiKey": "...", "accessToken": "..." }`
 //!
@@ -12,6 +12,14 @@
 //! keyring 3 needs the `windows-native` (and apple, linux) features; without
 //! them it silently uses a mock store. Calls are blocking but fast; call them
 //! from `spawn_blocking` when on a hot async path.
+//!
+//! Persistence on Windows: keyring 3.6 writes Windows Credential Manager
+//! entries with `CRED_PERSIST_ENTERPRISE`. On a home machine or a local
+//! account this behaves like a local entry. On a domain account with a
+//! roaming profile the API secret and the daily access token would roam to
+//! other machines the user signs in to. Phase 1 targets a single home
+//! machine and accepts this; a domain-joined deployment should store these
+//! entries with `CRED_PERSIST_LOCAL_MACHINE` instead.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,7 +31,7 @@ use zeroize::Zeroizing;
 use crate::error::{AppError, AppResult};
 
 /// Credential store service name.
-pub const SERVICE: &str = "AlgoApp";
+pub const SERVICE: &str = "RustAlgo";
 /// Account holding the Kite API secret.
 pub const ACCOUNT_API_SECRET: &str = "kite_api_secret";
 /// Account holding the Kite access token.

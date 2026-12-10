@@ -1,6 +1,6 @@
 //! SQLite access (spec section 3).
 //!
-//! - One database file `algo_app.db` in the Tauri app data dir.
+//! - One database file `rustalgo.db` in the Tauri app data dir.
 //! - WAL, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`.
 //! - One writer connection owned by a dedicated thread. Callers send a closure
 //!   and get the result back through a oneshot reply ([`Db::write`]). Each write
@@ -22,7 +22,7 @@ use crate::clock::{format_date, SharedClock};
 use crate::error::{AppError, AppResult};
 
 /// Database file name inside the app data dir.
-pub const DB_FILE: &str = "algo_app.db";
+pub const DB_FILE: &str = "rustalgo.db";
 
 /// Busy timeout for every connection, in milliseconds.
 pub const BUSY_TIMEOUT_MS: u64 = 5000;
@@ -253,8 +253,24 @@ fn startup_repair(conn: &mut Connection, now_ms: i64, today_ist: &str) -> AppRes
         tracing::warn!(repaired, "marked interrupted instrument loads as failed");
     }
     ensure_paper_account(&tx, now_ms, today_ist)?;
+    let pruned = prune_old_rows(&tx, now_ms - RETENTION_MS)?;
+    if pruned > 0 {
+        tracing::info!(pruned, "old journal and order frame rows removed");
+    }
     tx.commit()?;
     Ok(())
+}
+
+/// How long journal rows and recorded order frames are kept.
+pub const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Deletes journal rows and recorded WebSocket order frames older than
+/// `cutoff_ms` (once at startup, so the database does not grow without limit).
+/// Paper ledger, orders and trades are account history and are kept.
+pub fn prune_old_rows(conn: &Connection, cutoff_ms: i64) -> AppResult<usize> {
+    let journal = conn.execute("DELETE FROM journal WHERE at_ms < ?1", [cutoff_ms])?;
+    let frames = conn.execute("DELETE FROM order_frames WHERE received_at_ms < ?1", [cutoff_ms])?;
+    Ok(journal + frames)
 }
 
 /// Creates the `paper_account` row on first run from `paper_config.capital_paise`.
@@ -286,6 +302,31 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::temp_db;
     use super::*;
+
+    #[test]
+    fn old_journal_and_frames_are_pruned() {
+        let (_dir, db, _clock) = temp_db();
+        db.write_blocking(|tx| {
+            for at in [1_000, 5_000] {
+                tx.execute(
+                    "INSERT INTO journal (at_ms, at_ist, kind, severity, source, message) VALUES (?1, 'x', 'k', 'info', 's', 'm')",
+                    [at],
+                )?;
+                tx.execute(
+                    "INSERT INTO order_frames (received_at_ms, order_id, status, payload_json) VALUES (?1, '1', 'OPEN', '{}')",
+                    [at],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let removed = db.write_blocking(|tx| prune_old_rows(tx, 2_000)).unwrap();
+        assert_eq!(removed, 2);
+        let left: i64 = db
+            .read_blocking(|c| Ok(c.query_row("SELECT COUNT(*) FROM journal WHERE at_ms < 2000", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
 
     #[tokio::test]
     async fn migrates_seeds_and_writes() {

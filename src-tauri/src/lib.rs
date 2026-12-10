@@ -1,4 +1,4 @@
-//! Algo App, Phase 1 backend.
+//! RustAlgo, Phase 1 backend.
 //!
 //! Startup (spec section 3):
 //! 1. tracing to a rolling file in the app log dir (with redaction);
@@ -27,6 +27,9 @@ pub mod secrets;
 pub mod state;
 pub mod symbols;
 pub mod types;
+
+/// Product name, used in the window title and log messages.
+pub const APP_NAME: &str = "RustAlgo";
 
 use std::sync::Arc;
 
@@ -149,11 +152,21 @@ async fn startup(state: AppState) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First plugin: a second launch only focuses the running main window.
+        // Two backends on one database would fill paper orders twice, arm two
+        // square-offs and open two Kite feeds.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .setup(|app| {
             if let Ok(log_dir) = app.path().app_log_dir() {
                 logging::init(&log_dir);
             }
-            tracing::info!(version = env!("CARGO_PKG_VERSION"), "Algo App starting");
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "{} starting", APP_NAME);
             let state = build_state(app.handle()).map_err(|e| {
                 tracing::error!(error = %e, "startup failed");
                 Box::new(e) as Box<dyn std::error::Error>
@@ -170,6 +183,7 @@ pub fn run() {
                 if let WindowEvent::Focused(true) = event {
                     if let Some(state) = window.try_state::<AppState>() {
                         state.session.on_trigger();
+                        state.market.retry_feed();
                     }
                 }
             }
@@ -187,6 +201,8 @@ pub fn run() {
             commands::instruments::download_instruments,
             commands::instruments::search_symbols,
             commands::instruments::get_dashboard_instrument,
+            commands::instruments::get_default_dashboard_instrument,
+            commands::instruments::set_dashboard_instrument,
             commands::market::md_subscribe,
             commands::market::md_unsubscribe,
             commands::market::get_md_status,
@@ -206,5 +222,5 @@ pub fn run() {
             commands::journal::get_journal,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running the Algo App");
+        .expect("error while running RustAlgo");
 }

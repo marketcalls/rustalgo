@@ -1,10 +1,12 @@
 //! Paper funds (owner: AGENT STREAM). Spec section 9.
 //!
 //! `available = capital + realised_total - used_margin - max(0, -unrealised)`.
-//! Charges are not computed in Phase 1. Margin: one `POST /margins/orders` at
-//! placement, block `total`; an order that only reduces a position blocks
-//! nothing; CNC BUY blocks price times quantity; release pro rata on reduce,
-//! fully on close, and an unfilled order's block on cancel or reject.
+//! Charges are not computed in Phase 1. Margin: one Kite margin call at
+//! placement (`POST /margins/basket?consider_positions=false`) for the
+//! quantity that opens exposure, block its total; an order that only reduces a
+//! position blocks nothing; CNC BUY blocks price times quantity; on a fill the
+//! whole order block moves to the position; release pro rata on reduce, fully
+//! on close, and an unfilled order's block on cancel or reject.
 
 use crate::money::Paise;
 
@@ -30,12 +32,6 @@ pub fn release_pro_rata(blocked: Paise, closed: i64, open: i64) -> Paise {
     (blocked as i128 * closed as i128 / open as i128) as Paise
 }
 
-/// Share of an order's block that moves to the position for `opened` of
-/// `quantity` units (rounded down; the rest is released).
-pub fn block_share(order_block: Paise, opened: i64, quantity: i64) -> Paise {
-    release_pro_rata(order_block, opened, quantity)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +54,5 @@ mod tests {
         assert_eq!(333 + 333 + 334, 1_000);
         assert_eq!(release_pro_rata(1_000, 5, 3), 1_000);
         assert_eq!(release_pro_rata(0, 1, 3), 0);
-        assert_eq!(block_share(900, 2, 3), 600);
     }
 }

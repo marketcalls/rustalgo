@@ -1,16 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Permissions for the main window only. The kite-login window has no capability and therefore no IPC.",
+  "description": "Permissions for the main window only: listening to backend events. App commands need no permission entry. The kite-login window has no capability and therefore no IPC.",
   "windows": ["main"],
   "permissions": [
-    "core:default",
     "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "core:event:allow-emit",
-    "core:event:allow-emit-to",
-    "core:window:allow-set-title",
-    "core:window:allow-set-focus",
-    "core:window:allow-is-focused"
+    "core:event:allow-unlisten"
   ]
 }

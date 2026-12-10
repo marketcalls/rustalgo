@@ -25,13 +25,26 @@ export function bookKey(mode: Mode, view: BookView) {
   return ["book", mode, view] as const;
 }
 
-/** One-shot get_book for (mode, view); refetched only when an event invalidates it. */
+/**
+ * One-shot get_book for (mode, view); refetched only when an event invalidates
+ * it. A books:snapshot event applied while the call was in flight may be newer
+ * than the reply: the higher version wins, as in applyBookSnapshot.
+ */
 export function useBook<V extends BookView>(mode: Mode, view: V, enabled = true) {
   return useQuery<BookSnapshotOf<V>>({
     queryKey: bookKey(mode, view),
-    queryFn: () => getBook(mode, view),
+    queryFn: async () => {
+      const s = await getBook(mode, view);
+      const cur = queryClient.getQueryData<BookSnapshotOf<V>>(bookKey(mode, view));
+      return cur && cur.version > s.version ? cur : s;
+    },
     enabled,
   });
+}
+
+/** True when the view failed and there has never been a good read to show. */
+export function neverLoaded(snap: { status: string; ageMs?: number }): boolean {
+  return snap.status === "unavailable" && snap.ageMs === undefined;
 }
 
 /** Applies a books:snapshot event. An older version never replaces a newer one. */
@@ -43,7 +56,10 @@ export function applyBookSnapshot(snap: BookSnapshot): void {
   if (snap.view === "positions") useMtm.getState().pruneOlderThan(snap.mode, snap.asOfMs);
 }
 
-/** Refetches every book view that is on screen (after a mode switch or a resync). */
+/**
+ * Marks every book view for a reload: views on screen refetch now, the others
+ * when they are opened next (refetchOnMount).
+ */
 export function invalidateAllBooks(): void {
   void queryClient.invalidateQueries({ queryKey: ["book"] });
 }

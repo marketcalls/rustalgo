@@ -122,6 +122,10 @@ pub enum TextMessage {
     Order(Box<OrderFrame>),
     Error(String),
     Message(String),
+    /// An `order` frame whose `data` could not be read. The supervisor logs it
+    /// at warn level and asks for a debounced orderbook read, so one odd frame
+    /// cannot leave the LIVE orderbook stale.
+    UnreadableOrder(String),
     /// Unknown `type` or unreadable JSON (logged, otherwise ignored).
     Other(String),
 }
@@ -292,7 +296,7 @@ pub fn parse_text(text: &str, received_at_ms: i64) -> TextMessage {
                 f.raw = data;
                 TextMessage::Order(Box::new(f))
             }
-            Err(e) => TextMessage::Other(format!("unreadable order frame: {e}")),
+            Err(e) => TextMessage::UnreadableOrder(format!("unreadable order frame: {e}")),
         },
         "error" => TextMessage::Error(as_text(&data)),
         "message" => TextMessage::Message(as_text(&data)),
@@ -536,7 +540,12 @@ pub(crate) mod tests {
         assert_eq!(parse_text(r#"{"type":"error","data":"bad token"}"#, 0), TextMessage::Error("bad token".into()));
         assert_eq!(parse_text(r#"{"type":"message","data":"hello"}"#, 0), TextMessage::Message("hello".into()));
         assert!(matches!(parse_text("not json", 0), TextMessage::Other(_)));
-        assert!(matches!(parse_text(r#"{"type":"order","data":{"status":1}}"#, 0), TextMessage::Other(_)));
+        assert!(matches!(parse_text(r#"{"type":"order","data":{"status":1}}"#, 0), TextMessage::UnreadableOrder(_)));
+        // A null status is read, not refused.
+        assert!(matches!(
+            parse_text(r#"{"type":"order","data":{"order_id":"1","status":null}}"#, 0),
+            TextMessage::Order(_)
+        ));
         assert!(matches!(parse_text(r#"{"type":"x"}"#, 0), TextMessage::Other(_)));
     }
 }

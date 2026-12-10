@@ -54,7 +54,7 @@ export default function App() {
   // The backend sets the native window title on mode changes; keep the
   // document title in step as well.
   useEffect(() => {
-    document.title = `Algo App - ${modeLabel(mode)}`;
+    document.title = `RustAlgo - ${modeLabel(mode)}`;
   }, [mode]);
 
   const Page = PAGE_COMPONENTS[page];

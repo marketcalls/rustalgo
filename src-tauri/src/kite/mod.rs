@@ -50,9 +50,37 @@ impl std::fmt::Debug for KiteAuth {
     }
 }
 
+/// Deserializes a value that may be JSON `null` into the type's default.
+/// (`#[serde(default)]` alone only covers a missing field, not `null`.)
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Reads an instrument token given as a number, a numeric string or `null`.
+/// Anything else becomes `None` instead of failing the whole frame.
+fn lenient_token<'de, D>(d: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        Some(serde_json::Value::Number(n)) => n.as_u64().and_then(|x| u32::try_from(x).ok()),
+        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
 /// One WebSocket `order` text frame (`{"type":"order","data":{...}}`), the `data`
 /// object parsed into paise. Same fields as the Kite postback payload
 /// (postbacks.md). `raw` keeps the original JSON for the `order_frames` table.
+///
+/// Kite documents several postback fields as `null, string` (for example
+/// `status`) and sends `instrument_token` as a number or a string, so every
+/// field except `order_id` tolerates `null` and the token accepts both shapes.
+/// One odd field must never make a whole order frame unreadable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrderFrame {
     pub order_id: String,
@@ -60,33 +88,33 @@ pub struct OrderFrame {
     pub exchange_order_id: Option<String>,
     #[serde(default)]
     pub parent_order_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub status: String,
     #[serde(default)]
     pub status_message: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tradingsymbol: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub exchange: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_token")]
     pub instrument_token: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub transaction_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub order_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub product: String,
     #[serde(default)]
     pub variety: Option<String>,
     #[serde(default)]
     pub validity: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub quantity: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub filled_quantity: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub pending_quantity: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub cancelled_quantity: i64,
     #[serde(rename = "price", default, deserialize_with = "money::serde_rupees_opt::deserialize")]
     pub price_paise: Option<Paise>,
@@ -126,6 +154,26 @@ mod tests {
         assert_eq!(f.average_price_paise, Some(47005));
         assert_eq!(f.price_paise, Some(0));
         assert_eq!(f.tag, None);
+    }
+
+    #[test]
+    fn order_frame_tolerates_null_and_string_fields() {
+        let json = serde_json::json!({
+            "order_id": "220303000308932", "status": null, "tradingsymbol": "SBIN",
+            "exchange": "NSE", "instrument_token": "779521", "transaction_type": "BUY",
+            "order_type": null, "product": "CNC", "quantity": 1, "filled_quantity": null,
+            "pending_quantity": 1, "cancelled_quantity": 0, "status_message": null,
+            "variety": "regular", "validity": null, "price": null, "average_price": null
+        });
+        let f: OrderFrame = serde_json::from_value(json).unwrap();
+        assert_eq!(f.status, "");
+        assert_eq!(f.order_type, "");
+        assert_eq!(f.filled_quantity, 0);
+        assert_eq!(f.instrument_token, Some(779521));
+        assert_eq!(f.price_paise, None);
+        let odd = serde_json::json!({ "order_id": "1", "instrument_token": "not a number" });
+        let f: OrderFrame = serde_json::from_value(odd).unwrap();
+        assert_eq!(f.instrument_token, None);
     }
 
     #[test]

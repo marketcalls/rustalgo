@@ -5,10 +5,19 @@
 //! `authRejected`, published as `MdStatusChanged`.
 //!
 //! - Reconnect backoff after a disconnect: 1, 2, 4, 8, 16, then 30 s while the
-//!   session is active; reset after the first frame following a subscribe.
+//!   session is active. The counter resets (and `FeedReconnected` is published
+//!   on a reconnect) only after the first market data packet, or once the
+//!   socket has stayed open for [`STABLE_AFTER`]. Heartbeats and text frames
+//!   alone do not reset it, so a socket that Kite accepts and then closes
+//!   keeps backing off instead of reconnecting every second.
 //! - A read timeout of 10 s with no frame (Kite sends 1-byte heartbeats) closes
 //!   and reconnects.
-//! - A handshake 403 calls `SessionHandle::report_token_rejected`.
+//! - A handshake 403 asks the session to check the token and waits for the
+//!   verdict. When the session is gone, the session ends the feed. When the
+//!   session is valid (Kite refuses the socket for another reason, for example
+//!   the API key already holds its 3 feed connections), the supervisor stops
+//!   reconnecting and stays `authRejected` with an explanation until the next
+//!   `Connect` (login) or `Retry` (the main window gains focus).
 //! - On every new socket, resend the whole desired subscription set in chunks
 //!   of 200 tokens with modes; publish `FeedReconnected` on the first frame of a
 //!   reconnect (not the first connect).
@@ -46,6 +55,14 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Handshake timeout for one connection attempt.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A socket open this long counts as healthy even without market data.
+pub const STABLE_AFTER: Duration = Duration::from_secs(30);
+
+/// Shown when Kite refuses the socket although `/user/profile` succeeds.
+pub const FEED_REFUSED_MESSAGE: &str = "Kite refused the market data connection although the session is valid. \
+Close other apps using this API key (Kite allows 3 feed connections) or check that the Kite Connect app includes \
+live market data. The feed tries again when you return to this window or log in again.";
+
 /// Tokens per subscribe or mode message.
 pub const SUBSCRIBE_CHUNK: usize = 200;
 
@@ -66,6 +83,10 @@ pub enum TickerCommand {
     Subscribe { tokens: Vec<(u32, MdMode)> },
     /// Unsubscribe tokens that lost their last owner.
     Unsubscribe { tokens: Vec<u32> },
+    /// A triggering event (main window focus). Reconnects only when the
+    /// supervisor stopped after Kite refused the socket of a valid session;
+    /// ignored in every other state.
+    Retry,
 }
 
 /// Handle to the supervisor task.
@@ -148,7 +169,10 @@ impl FeedStatus {
 /// The desired subscription set with effective modes (resent on every socket).
 pub type DesiredFn = Arc<dyn Fn() -> Vec<(u32, MdMode)> + Send + Sync>;
 /// Called with the session generation when the handshake is refused with 403.
-pub type AuthRejectedFn = Arc<dyn Fn(u64) + Send + Sync>;
+/// The receiver resolves to `true` when the session check passed (the token is
+/// valid), `false` when it failed; it is dropped when the check is moot (the
+/// session already changed).
+pub type AuthRejectedFn = Arc<dyn Fn(u64) -> tokio::sync::oneshot::Receiver<bool> + Send + Sync>;
 
 /// Everything the supervisor needs.
 #[derive(Clone)]
@@ -177,6 +201,8 @@ enum Next {
     Idle,
     Connect,
     Backoff { auth_rejected: bool },
+    /// Kite refuses the socket of a valid session: wait for `Connect` or `Retry`.
+    Parked,
     Stop,
 }
 
@@ -197,6 +223,7 @@ pub async fn run(deps: TickerDeps, rx: mpsc::UnboundedReceiver<TickerCommand>) {
         logged_segments: HashSet::new(),
         logged_lengths: HashSet::new(),
         logged_truncated: false,
+        verdict: None,
     };
     let mut next = Next::Idle;
     loop {
@@ -204,6 +231,7 @@ pub async fn run(deps: TickerDeps, rx: mpsc::UnboundedReceiver<TickerCommand>) {
             Next::Idle => sup.idle().await,
             Next::Connect => sup.connect().await,
             Next::Backoff { auth_rejected } => sup.backoff(auth_rejected).await,
+            Next::Parked => sup.parked().await,
             Next::Stop => return,
         };
     }
@@ -213,7 +241,8 @@ struct Supervisor {
     deps: TickerDeps,
     rx: mpsc::UnboundedReceiver<TickerCommand>,
     auth: Option<Arc<KiteAuth>>,
-    /// Consecutive failed attempts; reset by the first frame after a subscribe.
+    /// Consecutive failed attempts; reset by the first market data packet or a
+    /// socket that stayed open for [`STABLE_AFTER`].
     attempt: u32,
     /// Sockets opened since the last `Connect` command (more than one means reconnect).
     sockets_this_session: u64,
@@ -222,6 +251,8 @@ struct Supervisor {
     logged_segments: HashSet<u8>,
     logged_lengths: HashSet<usize>,
     logged_truncated: bool,
+    /// Pending session check after a handshake 403.
+    verdict: Option<tokio::sync::oneshot::Receiver<bool>>,
 }
 
 /// Result of handling a command while connecting, backing off or connected.
@@ -243,15 +274,19 @@ impl Supervisor {
             None => CmdOutcome::Leave(Next::Stop),
             Some(TickerCommand::Disconnect) => {
                 self.auth = None;
+                self.verdict = None;
                 CmdOutcome::Leave(Next::Idle)
             }
             Some(TickerCommand::Connect { auth }) => {
                 self.auth = Some(auth);
                 self.attempt = 0;
                 self.sockets_this_session = 0;
+                self.verdict = None;
                 CmdOutcome::Leave(Next::Connect)
             }
-            Some(TickerCommand::Subscribe { .. }) | Some(TickerCommand::Unsubscribe { .. }) => CmdOutcome::Continue,
+            Some(TickerCommand::Subscribe { .. })
+            | Some(TickerCommand::Unsubscribe { .. })
+            | Some(TickerCommand::Retry) => CmdOutcome::Continue,
         }
     }
 
@@ -271,6 +306,29 @@ impl Supervisor {
         if self.auth.is_none() {
             return Next::Idle;
         }
+        // After a handshake 403, wait for the session check before retrying:
+        // no reconnect (and no second profile call) while it is in flight.
+        if let Some(mut verdict) = self.verdict.take() {
+            self.deps.status.update(|s| {
+                s.state = MdState::AuthRejected;
+                s.connected_at_ms = None;
+                s.message = Some("Kite refused the feed connection. The session is being checked.".into());
+            });
+            let valid = loop {
+                tokio::select! {
+                    v = &mut verdict => break v.unwrap_or(false),
+                    cmd = self.rx.recv() => {
+                        if let CmdOutcome::Leave(next) = self.on_session_cmd(cmd) {
+                            return next;
+                        }
+                    }
+                }
+            };
+            if valid {
+                tracing::warn!("kite refuses the feed although the session is valid; the feed stops retrying");
+                return Next::Parked;
+            }
+        }
         self.attempt = self.attempt.saturating_add(1);
         let delay = backoff_delay(self.attempt);
         let attempt = self.attempt;
@@ -279,10 +337,7 @@ impl Supervisor {
             s.reconnect_attempt = attempt;
             s.connected_at_ms = None;
             s.message = Some(if auth_rejected {
-                format!(
-                    "Kite refused the feed connection. The session is being checked; retrying in {} s.",
-                    delay.as_secs()
-                )
+                format!("Kite refused the feed connection. Retrying in {} s.", delay.as_secs())
             } else {
                 format!("The feed disconnected. Reconnecting in {} s (attempt {attempt}).", delay.as_secs())
             });
@@ -295,6 +350,35 @@ impl Supervisor {
                 _ = &mut sleep => return Next::Connect,
                 cmd = self.rx.recv() => {
                     if let CmdOutcome::Leave(next) = self.on_session_cmd(cmd) {
+                        return next;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Kite refuses the socket of a valid session. Reconnecting would only
+    /// repeat the refusal, so wait for a new session or a triggering event.
+    async fn parked(&mut self) -> Next {
+        if self.auth.is_none() {
+            return Next::Idle;
+        }
+        self.deps.status.update(|s| {
+            s.state = MdState::AuthRejected;
+            s.connected_at_ms = None;
+            s.message = Some(FEED_REFUSED_MESSAGE.into());
+        });
+        self.deps.bus.alert(
+            Some(Mode::Live),
+            Severity::Critical,
+            "Kite refused the market data connection.",
+            Some(FEED_REFUSED_MESSAGE.into()),
+        );
+        loop {
+            match self.rx.recv().await {
+                Some(TickerCommand::Retry) => return Next::Connect,
+                other => {
+                    if let CmdOutcome::Leave(next) = self.on_session_cmd(other) {
                         return next;
                     }
                 }
@@ -331,7 +415,7 @@ impl Supervisor {
             Ok(Ok((ws, _response))) => self.run_socket(ws).await,
             Ok(Err(tungstenite::Error::Http(resp))) if resp.status().as_u16() == 403 => {
                 tracing::warn!("feed handshake refused with HTTP 403; asking the session to check the token");
-                (self.deps.on_auth_rejected)(auth.generation);
+                self.verdict = Some((self.deps.on_auth_rejected)(auth.generation));
                 Next::Backoff { auth_rejected: true }
             }
             Ok(Err(e)) => {
@@ -368,7 +452,8 @@ impl Supervisor {
         });
         tracing::info!(connection, tokens = desired.len(), reconnect, "feed connected");
 
-        let mut first_frame_seen = false;
+        let mut healthy = false;
+        let opened = Instant::now();
         let mut last_frame = Instant::now();
         loop {
             // Socket read timeout: 10 s without any frame (heartbeats count).
@@ -387,6 +472,7 @@ impl Supervisor {
                                 return Next::Backoff { auth_rejected: false };
                             }
                         }
+                        Some(TickerCommand::Retry) => {}
                         other => {
                             let _ = sink.close().await;
                             if let CmdOutcome::Leave(next) = self.on_session_cmd(other) {
@@ -410,22 +496,27 @@ impl Supervisor {
                     last_frame = Instant::now();
                     let now = self.now_ms();
                     self.deps.status.frame(now);
-                    if !first_frame_seen {
-                        first_frame_seen = true;
+                    let packets = match msg {
+                        Message::Binary(b) => self.on_binary(&b, now),
+                        Message::Text(t) => {
+                            self.on_text(t.as_str(), now);
+                            0
+                        }
+                        Message::Close(_) => {
+                            tracing::info!(connection, "feed sent a close frame");
+                            return Next::Backoff { auth_rejected: false };
+                        }
+                        _ => 0,
+                    };
+                    // Healthy: real market data, or open long enough. A
+                    // heartbeat or a text frame alone proves nothing.
+                    if !healthy && (packets > 0 || opened.elapsed() >= STABLE_AFTER) {
+                        healthy = true;
                         self.attempt = 0;
                         self.deps.status.update(|s| s.reconnect_attempt = 0);
                         if reconnect {
                             self.deps.bus.publish_global(AppEvent::FeedReconnected { connection });
                         }
-                    }
-                    match msg {
-                        Message::Binary(b) => self.on_binary(&b, now),
-                        Message::Text(t) => self.on_text(t.as_str(), now),
-                        Message::Close(_) => {
-                            tracing::info!(connection, "feed sent a close frame");
-                            return Next::Backoff { auth_rejected: false };
-                        }
-                        _ => {}
                     }
                 }
                 _ = deadline => {
@@ -437,9 +528,10 @@ impl Supervisor {
         }
     }
 
-    fn on_binary(&mut self, frame: &[u8], now_ms: i64) {
+    /// Applies a binary frame; returns the number of market data packets read.
+    fn on_binary(&mut self, frame: &[u8], now_ms: i64) -> usize {
         if parser::is_heartbeat(frame) {
-            return;
+            return 0;
         }
         let parsed = parser::parse_binary(frame);
         for p in &parsed.packets {
@@ -465,13 +557,19 @@ impl Supervisor {
                 }
             }
         }
+        parsed.packets.len()
     }
 
     fn on_text(&mut self, text: &str, now_ms: i64) {
         match parser::parse_text(text, now_ms) {
             TextMessage::Order(frame) => {
                 if let Some(db) = self.deps.db.clone() {
-                    let row = (frame.received_at_ms, frame.order_id.clone(), frame.status.clone(), frame.raw.to_string());
+                    // The postback checksum is not needed and is treated as sensitive.
+                    let mut payload = frame.raw.clone();
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.remove("checksum");
+                    }
+                    let row = (frame.received_at_ms, frame.order_id.clone(), frame.status.clone(), payload.to_string());
                     tokio::spawn(async move {
                         let r = db
                             .write(move |tx| {
@@ -494,6 +592,10 @@ impl Supervisor {
             }
             TextMessage::Message(text) => {
                 self.deps.bus.alert(Some(Mode::Live), Severity::Info, "Message from Kite.", Some(text));
+            }
+            TextMessage::UnreadableOrder(reason) => {
+                tracing::warn!(reason = %reason, "an order frame could not be read; the orderbook is read again");
+                self.deps.bus.publish(Some(Mode::Live), AppEvent::OrderFrameUnreadable { reason });
             }
             TextMessage::Other(what) => tracing::debug!(what = %what, "feed text frame ignored"),
         }
@@ -621,6 +723,11 @@ mod tests {
     }
 
     fn rig(url: String, desired: Vec<(u32, MdMode)>) -> Rig {
+        rig_with_verdict(url, desired, false)
+    }
+
+    /// `session_valid` is the answer of the session check after a handshake 403.
+    fn rig_with_verdict(url: String, desired: Vec<(u32, MdMode)>, session_valid: bool) -> Rig {
         let clock: SharedClock = Arc::new(SystemClock);
         let bus = EventBus::new(clock.clone());
         let latest = LatestStore::new();
@@ -637,7 +744,12 @@ mod tests {
             latest: latest.clone(),
             status: status.clone(),
             desired: Arc::new(move || desired.clone()),
-            on_auth_rejected: Arc::new(move |g| r2.lock().push(g)),
+            on_auth_rejected: Arc::new(move |g| {
+                r2.lock().push(g);
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let _ = tx.send(session_valid);
+                rx
+            }),
             db: None,
             ws_url: url,
         };
@@ -645,10 +757,21 @@ mod tests {
         Rig { handle, latest, status, bus, rejected }
     }
 
-    async fn wait_for(mut f: impl FnMut() -> bool) {
+    /// Waits, event-driven, until `f` holds: re-checks after each bus event
+    /// (status changes) or LatestStore wake-up (ticks). No polling. The bus
+    /// receiver and the consumer exist before the first check, and
+    /// `notify_one` keeps a permit, so no change can be missed.
+    async fn wait_for(r: &Rig, mut f: impl FnMut() -> bool) {
+        let mut rx = r.bus.subscribe();
+        let consumer = r.latest.register("test-wait", false);
         let ok = tokio::time::timeout(Duration::from_secs(8), async {
             while !f() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::select! {
+                    _ = rx.recv() => {}
+                    _ = consumer.changed() => {
+                        consumer.drain();
+                    }
+                }
             }
         })
         .await;
@@ -704,8 +827,8 @@ mod tests {
         let mut events = r.bus.subscribe();
         r.handle.send(TickerCommand::Connect { auth: auth(4) });
 
-        wait_for(|| r.latest.get(T).map(|s| s.ltp_paise) == Some(512_300)).await;
-        wait_for(|| r.latest.get(T).map(|s| s.ltp_paise) == Some(512_400)).await;
+        wait_for(&r, || r.latest.get(T).map(|s| s.ltp_paise) == Some(512_300)).await;
+        wait_for(&r, || r.latest.get(T).map(|s| s.ltp_paise) == Some(512_400)).await;
         let st = r.status.snapshot();
         assert_eq!(st.state, MdState::Live);
         assert_eq!(st.reconnect_attempt, 0);
@@ -725,7 +848,7 @@ mod tests {
         assert!(kinds.contains(&"MdStatusChanged"));
 
         r.handle.send(TickerCommand::Disconnect);
-        wait_for(|| r.status.snapshot().state == MdState::Idle).await;
+        wait_for(&r, || r.status.snapshot().state == MdState::Idle).await;
         let seen = server.await.unwrap();
         let expected = vec![
             serde_json::json!({ "a": "subscribe", "v": [T] }),
@@ -734,27 +857,92 @@ mod tests {
         assert_eq!(seen, vec![expected.clone(), expected]);
     }
 
-    #[tokio::test]
-    async fn handshake_403_reports_the_generation() {
+    /// A server that answers every handshake with HTTP 403; counts the attempts.
+    async fn refusing_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c2 = count.clone();
         tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            if let Ok((mut tcp, _)) = listener.accept().await {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                c2.fetch_add(1, Ordering::SeqCst);
                 let mut buf = [0u8; 2048];
                 let _ = tcp.read(&mut buf).await;
                 let _ = tcp.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
                 let _ = tcp.flush().await;
             }
         });
-        let r = rig(format!("ws://{addr}"), vec![]);
+        (format!("ws://{addr}"), count)
+    }
+
+    #[tokio::test]
+    async fn handshake_403_reports_the_generation() {
+        let (url, _count) = refusing_server().await;
+        let r = rig(url, vec![]);
         r.handle.send(TickerCommand::Connect { auth: auth(9) });
-        wait_for(|| r.status.snapshot().state == MdState::AuthRejected).await;
-        assert_eq!(*r.rejected.lock(), vec![9]);
-        assert_eq!(r.status.snapshot().reconnect_attempt, 1);
+        // The session check failed: the supervisor backs off (the session actor
+        // ends the session, which disconnects the feed).
+        wait_for(&r, || {
+            let s = r.status.snapshot();
+            s.state == MdState::AuthRejected && s.reconnect_attempt == 1
+        })
+        .await;
+        assert_eq!(r.rejected.lock()[0], 9);
         // Logout during the backoff goes idle at once.
         r.handle.send(TickerCommand::Disconnect);
-        wait_for(|| r.status.snapshot().state == MdState::Idle).await;
+        wait_for(&r, || r.status.snapshot().state == MdState::Idle).await;
+    }
+
+    #[tokio::test]
+    async fn refused_feed_of_a_valid_session_stops_retrying() {
+        let (url, count) = refusing_server().await;
+        let r = rig_with_verdict(url, vec![], true);
+        r.handle.send(TickerCommand::Connect { auth: auth(5) });
+        let parked = || {
+            let s = r.status.snapshot();
+            s.state == MdState::AuthRejected && s.message.as_deref() == Some(FEED_REFUSED_MESSAGE)
+        };
+        wait_for(&r, parked).await;
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(*r.rejected.lock(), vec![5]);
+        // A triggering event tries exactly once more, then parks again.
+        r.handle.send(TickerCommand::Retry);
+        wait_for(&r, || r.status.snapshot().state == MdState::Connecting).await;
+        wait_for(&r, parked).await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(*r.rejected.lock(), vec![5, 5]);
+        r.handle.send(TickerCommand::Disconnect);
+        wait_for(&r, || r.status.snapshot().state == MdState::Idle).await;
+    }
+
+    #[tokio::test]
+    async fn heartbeats_alone_do_not_reset_the_backoff() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // Two sockets that each send one heartbeat, then close.
+            for _ in 0..2 {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                ws.send(Message::binary(vec![0u8])).await.unwrap();
+                drop(ws);
+            }
+            // Keep listening so the third attempt does not fail fast.
+            let _keep = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let r = rig(format!("ws://{addr}"), vec![]);
+        let mut events = r.bus.subscribe();
+        r.handle.send(TickerCommand::Connect { auth: auth(2) });
+        // After two short-lived sockets the counter keeps growing (2), instead of
+        // being reset to 0 by the heartbeat and starting over at 1.
+        wait_for(&r, || r.status.snapshot().reconnect_attempt == 2).await;
+        while let Ok(env) = events.try_recv() {
+            assert_ne!(env.kind(), "FeedReconnected");
+        }
+        r.handle.send(TickerCommand::Disconnect);
+        wait_for(&r, || r.status.snapshot().state == MdState::Idle).await;
     }
 
     #[tokio::test]

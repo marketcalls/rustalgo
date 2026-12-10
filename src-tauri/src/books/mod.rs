@@ -102,6 +102,8 @@ struct Entry {
 pub struct SnapshotStore {
     entries: HashMap<Key, Entry>,
     versions: HashMap<Key, u64>,
+    /// Per mode: the last ticket issued when the mode was cleared.
+    floors: HashMap<Mode, u64>,
 }
 
 impl SnapshotStore {
@@ -126,6 +128,9 @@ impl SnapshotStore {
         now_ms: i64,
     ) -> Option<BookSnapshot> {
         let key = (mode, view);
+        if self.floors.get(&mode).is_some_and(|f| ticket <= *f) {
+            return None;
+        }
         if let Some(e) = self.entries.get(&key) {
             if e.ticket > ticket {
                 return None;
@@ -191,9 +196,12 @@ impl SnapshotStore {
         Some(e.snapshot.clone())
     }
 
-    /// Drops every snapshot of a mode (versions keep counting up).
-    pub fn clear_mode(&mut self, mode: Mode) {
+    /// Drops every snapshot of a mode (versions keep counting up). Results of
+    /// fetches that started before the clear (`ticket` at or below `floor`)
+    /// are refused afterwards.
+    pub fn clear_mode(&mut self, mode: Mode, floor: u64) {
         self.entries.retain(|(m, _), _| *m != mode);
+        self.floors.insert(mode, floor);
     }
 
     /// Cached positions of a mode.
@@ -324,11 +332,20 @@ impl BooksHandle {
             return Err(AppError::not_logged_in());
         }
         let ticket = self.next_ticket();
+        let generation = self.inner.deps.session.generation();
         let result = self.fetch_once(mode, view).await;
         if let Err(e) = &result {
             if e.kind == ErrorKind::NotLoggedIn {
                 return Err(e.clone());
             }
+        }
+        // The session changed while the read was in flight (logout, token
+        // rejection, another login): never store or show the old session's book.
+        if mode == Mode::Live && generation != self.inner.deps.session.generation() {
+            return match self.cached(mode, view) {
+                Some(s) => Ok(s),
+                None => Err(AppError::not_logged_in()),
+            };
         }
         match self.commit(mode, view, ticket, &result) {
             Some(s) => Ok(s),
@@ -527,13 +544,20 @@ impl Actor {
         match event {
             AppEvent::SessionActivated { .. } => self.refresh(Mode::Live, &BookView::ALL),
             AppEvent::SessionEnded { .. } => {
-                self.h.inner.store.write().clear_mode(Mode::Live);
+                let floor = self.h.inner.tickets.load(Ordering::SeqCst);
+                self.h.inner.store.write().clear_mode(Mode::Live, floor);
                 self.again.retain(|(m, _)| *m != Mode::Live);
                 self.h.sync_position_subscriptions();
             }
             AppEvent::FeedReconnected { .. } => self.refresh(Mode::Live, &BookView::ALL),
             AppEvent::InstrumentsLoaded { .. } => self.remap_live(),
             AppEvent::OrderFrameReceived(frame) => self.on_frame(frame),
+            // A frame that could not be read still means something changed at
+            // Kite: read the orderbook and the fill-dependent views again.
+            AppEvent::OrderFrameUnreadable { .. } => {
+                self.arm(false);
+                self.arm(true);
+            }
             AppEvent::ModeChanged { to, .. } => self.refresh(*to, &BookView::ALL),
             AppEvent::BooksRefreshRequested { mode, views } => {
                 let views = if views.is_empty() { BookView::ALL.to_vec() } else { views.clone() };
@@ -659,8 +683,11 @@ mod tests {
         // An older ticket arriving late is ignored.
         assert!(s.commit(Mode::Live, BookView::Orders, 2, Ok(BookData::Orders(vec![])), 8_000).is_none());
         // Versions keep counting after a clear.
-        s.clear_mode(Mode::Live);
+        s.clear_mode(Mode::Live, 3);
         assert!(s.get(Mode::Live, BookView::Orders).is_none());
+        // A fetch that started before the clear (ticket 3) cannot bring the old
+        // session's data back.
+        assert!(s.commit(Mode::Live, BookView::Positions, 3, Ok(BookData::Positions(vec![])), 8_500).is_none());
         let d = s.commit(Mode::Live, BookView::Orders, 4, Ok(BookData::Orders(vec![])), 9_000).unwrap();
         assert_eq!(d.version, 4);
     }

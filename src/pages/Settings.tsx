@@ -4,7 +4,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -109,11 +109,20 @@ function CredentialsCard({ session }: { session: SessionView }) {
     resolver: zodResolver(credSchema(keySet, secretSet)),
     defaultValues: { apiKey: "", apiSecret: "", redirectUrl: config?.redirectUrl ?? defaultRedirect },
   });
-  const { register, handleSubmit, formState, setValue, reset } = form;
+  const { register, handleSubmit, formState, setValue, reset, getValues } = form;
 
+  // Show a newly read saved redirect URL, but never wipe what the user is
+  // typing: reset only when the saved value changed and the form is untouched
+  // (no key or secret typed, redirect URL still the previously saved one).
+  const savedRedirect = config ? config.redirectUrl || config.defaultRedirectUrl : undefined;
+  const lastSaved = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (config) reset({ apiKey: "", apiSecret: "", redirectUrl: config.redirectUrl || config.defaultRedirectUrl });
-  }, [config, reset]);
+    if (savedRedirect === undefined || savedRedirect === lastSaved.current) return;
+    const v = getValues();
+    const untouched = !v.apiKey && !v.apiSecret && (lastSaved.current === undefined || v.redirectUrl === lastSaved.current);
+    lastSaved.current = savedRedirect;
+    if (untouched) reset({ apiKey: "", apiSecret: "", redirectUrl: savedRedirect });
+  }, [savedRedirect, getValues, reset]);
 
   async function save(args: SaveBrokerConfigArgs) {
     setSaving(true);
@@ -121,13 +130,22 @@ function CredentialsCard({ session }: { session: SessionView }) {
       const view = await saveBrokerConfig(args);
       setConfig(view);
       setReplaceSecret(false);
+      lastSaved.current = view.redirectUrl || view.defaultRedirectUrl;
+      reset({ apiKey: "", apiSecret: "", redirectUrl: lastSaved.current });
       toast("success", "Kite settings saved", view.apiSecretSet ? "API secret: set." : "API secret: not set.");
     } catch (err) {
-      toastError("Kite settings were not saved", toAppError(err));
-    } finally {
-      setSaving(false);
-      setConfirmArgs(null);
+      const e = toAppError(err);
+      // The backend asks for confirmation when the saved credentials would end
+      // a session the UI did not know about yet: ask the user, then resend.
+      if (e.kind === "validation" && e.detail === "confirmEndSession" && !args.confirmEndSession) {
+        setSaving(false);
+        setConfirmArgs({ ...args, confirmEndSession: true });
+        return;
+      }
+      toastError("Kite settings were not saved", e);
     }
+    setSaving(false);
+    setConfirmArgs(null);
   }
 
   const onSubmit = handleSubmit((v) => {
@@ -154,12 +172,17 @@ function CredentialsCard({ session }: { session: SessionView }) {
               Saved key: <span className="font-mono">{config?.apiKeyMasked ?? "set"}</span>. Leave blank to keep it.
             </p>
           )}
-          <Input id="api-key" autoComplete="off" spellCheck={false} placeholder={keySet ? "Enter a new key to replace it" : "API key"} aria-invalid={!!errors.apiKey} {...register("apiKey")} />
-          {errors.apiKey && <p className="text-xs text-loss">{errors.apiKey.message}</p>}
+          <Input id="api-key" autoComplete="off" spellCheck={false} placeholder={keySet ? "Enter a new key to replace it" : "API key"} aria-invalid={!!errors.apiKey} aria-describedby={errors.apiKey ? "api-key-error" : undefined} {...register("apiKey")} />
+          {errors.apiKey && <p id="api-key-error" className="text-xs text-loss">{errors.apiKey.message}</p>}
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="api-secret">API secret</Label>
+          {/* The label names the input only while the input is shown. */}
+          {!secretSet || replaceSecret ? (
+            <Label htmlFor="api-secret">API secret</Label>
+          ) : (
+            <span className="text-sm font-medium">API secret</span>
+          )}
           <div className="flex items-center gap-2">
             <Chip tone={secretSet ? "success" : "muted"} dot>
               API secret: {secretSet ? "set" : "not set"}
@@ -190,20 +213,20 @@ function CredentialsCard({ session }: { session: SessionView }) {
               autoComplete="new-password"
               spellCheck={false}
               placeholder={secretSet ? "New API secret (blank keeps the saved one)" : "API secret"}
-              aria-invalid={!!errors.apiSecret}
+              aria-invalid={!!errors.apiSecret} aria-describedby={errors.apiSecret ? "api-secret-error" : undefined}
               {...register("apiSecret")}
             />
           )}
           <p className="text-xs text-muted-foreground">
             The secret is stored in the Windows credential store. It is never shown again or sent to this window.
           </p>
-          {errors.apiSecret && <p className="text-xs text-loss">{errors.apiSecret.message}</p>}
+          {errors.apiSecret && <p id="api-secret-error" className="text-xs text-loss">{errors.apiSecret.message}</p>}
         </div>
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="redirect-url">Redirect URL</Label>
           <div className="flex gap-2">
-            <Input id="redirect-url" spellCheck={false} aria-invalid={!!errors.redirectUrl} {...register("redirectUrl")} />
+            <Input id="redirect-url" spellCheck={false} aria-invalid={!!errors.redirectUrl} aria-describedby={errors.redirectUrl ? "redirect-url-error" : undefined} {...register("redirectUrl")} />
             <Button type="button" variant="outline" onClick={() => setValue("redirectUrl", defaultRedirect, { shouldDirty: true })}>
               Use default
             </Button>
@@ -211,7 +234,7 @@ function CredentialsCard({ session }: { session: SessionView }) {
           <p className="text-xs text-muted-foreground">
             {REDIRECT_HELP} Default: <span className="font-mono">{defaultRedirect}</span>
           </p>
-          {errors.redirectUrl && <p className="text-xs text-loss">{errors.redirectUrl.message}</p>}
+          {errors.redirectUrl && <p id="redirect-url-error" className="text-xs text-loss">{errors.redirectUrl.message}</p>}
         </div>
 
         <div>
@@ -423,7 +446,7 @@ function PaperCard() {
             inputMode="decimal"
             className="max-w-60 text-right tabular-nums"
             value={capital}
-            aria-invalid={!!capitalError}
+            aria-invalid={!!capitalError} aria-describedby={capitalError ? "paper-capital-error" : undefined}
             onChange={(e) => setCapital(e.target.value)}
           />
           <Button
@@ -434,7 +457,7 @@ function PaperCard() {
             Reset paper account
           </Button>
         </div>
-        {capitalError && <p className="text-xs text-loss">{capitalError}</p>}
+        {capitalError && <p id="paper-capital-error" className="text-xs text-loss">{capitalError}</p>}
         <p className="text-xs text-muted-foreground">
           Reset starts a new paper account with this capital. Earlier paper orders, trades, positions and holdings no longer show.
         </p>
