@@ -49,8 +49,47 @@ impl InstrumentIndex {
 
     /// Builds the index from one load's records.
     pub fn build(records: Vec<InstrumentRecord>, generation: u64) -> Self {
-        let _ = (records, generation);
-        todo!("AGENT KITE: build lookup maps and chains")
+        let n = records.len();
+        let mut by_symbol = HashMap::with_capacity(n);
+        let mut by_broker = HashMap::with_capacity(n);
+        let mut by_token: HashMap<u32, Vec<usize>> = HashMap::with_capacity(n);
+        let mut chains: HashMap<(String, String), Chain> = HashMap::new();
+        for (i, r) in records.iter().enumerate() {
+            // First row wins for both identities (the import already removed duplicates).
+            by_symbol.entry((r.exchange.clone(), r.symbol.clone())).or_insert(i);
+            by_broker.entry((r.brexchange.clone(), r.brsymbol.clone())).or_insert(i);
+            by_token.entry(r.token).or_default().push(i);
+            if let (Some(name), Some(_)) = (r.name.as_ref(), r.expiry) {
+                if matches!(r.instrument_type.as_str(), "FUT" | "CE" | "PE") {
+                    let chain = chains.entry((r.exchange.clone(), name.clone())).or_default();
+                    if r.instrument_type == "FUT" {
+                        chain.futures.push(i);
+                    } else {
+                        chain.options.push(i);
+                    }
+                }
+            }
+        }
+        // Several rows for one token (rare): tradable rows first, then non-index rows.
+        for v in by_token.values_mut() {
+            if v.len() > 1 {
+                v.sort_by_key(|&i| (!records[i].tradable, records[i].is_index(), i));
+            }
+        }
+        for chain in chains.values_mut() {
+            chain.futures.sort_by_key(|&i| (records[i].expiry, i));
+            chain.options.sort_by(|&a, &b| {
+                let (ra, rb) = (&records[a], &records[b]);
+                (ra.expiry, ra.strike_paise, &ra.instrument_type, &ra.strike_text)
+                    .cmp(&(rb.expiry, rb.strike_paise, &rb.instrument_type, &rb.strike_text))
+            });
+            let mut expiries: Vec<NaiveDate> =
+                chain.futures.iter().chain(chain.options.iter()).filter_map(|&i| records[i].expiry).collect();
+            expiries.sort_unstable();
+            expiries.dedup();
+            chain.expiries = expiries;
+        }
+        Self { generation, records, by_symbol, by_broker, by_token, chains }
     }
 
     /// Load generation (increments per successful load).
@@ -103,7 +142,18 @@ impl InstrumentIndex {
     /// Nearest future of an underlying with expiry on or after `on_or_after`
     /// (dashboard: MCX CRUDEOIL).
     pub fn nearest_future(&self, exchange: &str, underlying: &str, on_or_after: NaiveDate) -> Option<&InstrumentRecord> {
-        let _ = (exchange, underlying, on_or_after);
-        todo!("AGENT KITE: nearest future from the chain")
+        let chain = self.chain(exchange, underlying)?;
+        chain
+            .futures
+            .iter()
+            .map(|&i| &self.records[i])
+            .find(|r| r.expiry.is_some_and(|e| e >= on_or_after))
+    }
+
+    /// Option rows of one expiry, sorted by strike then type.
+    pub fn options_for_expiry(&self, exchange: &str, underlying: &str, expiry: NaiveDate) -> Vec<&InstrumentRecord> {
+        self.chain(exchange, underlying)
+            .map(|c| c.options.iter().map(|&i| &self.records[i]).filter(|r| r.expiry == Some(expiry)).collect())
+            .unwrap_or_default()
     }
 }

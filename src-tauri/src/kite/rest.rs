@@ -13,10 +13,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::parse_ist_datetime;
 use crate::money::{self, Paise};
-use crate::types::HistoryInterval;
+use crate::types::{Candle, Depth, HistoryInterval, Level, QuoteView};
 
-use super::client::KiteError;
+use super::client::{timeouts, KiteError, KiteRequest};
 use super::{KiteAuth, KiteClient};
 
 // ---------------------------------------------------------------------------
@@ -222,8 +223,12 @@ pub struct KiteTrade {
     pub product: String,
     #[serde(deserialize_with = "money::serde_rupees::deserialize")]
     pub average_price: Paise,
-    #[serde(default, alias = "quantity")]
-    pub filled: i64,
+    /// Filled quantity as in the JSON examples (orders.md). Preferred.
+    #[serde(default)]
+    pub quantity: Option<i64>,
+    /// Filled quantity as named in the attribute table (orders.md). Fallback.
+    #[serde(default)]
+    pub filled: Option<i64>,
     #[serde(default)]
     pub fill_timestamp: Option<String>,
     #[serde(default)]
@@ -244,7 +249,7 @@ pub struct KitePosition {
     pub quantity: i64,
     #[serde(default)]
     pub overnight_quantity: i64,
-    #[serde(default = "one")]
+    #[serde(default = "one", deserialize_with = "de_lenient_i64")]
     pub multiplier: i64,
     #[serde(default, deserialize_with = "money::serde_rupees_opt::deserialize")]
     pub average_price: Option<Paise>,
@@ -282,6 +287,12 @@ pub struct KitePosition {
 
 fn one() -> i64 {
     1
+}
+
+/// Integer that Kite may send as `100` or `100.0`; `null` gives 1.
+fn de_lenient_i64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let v = Option::<f64>::deserialize(d)?;
+    Ok(v.filter(|x| x.is_finite() && *x > 0.0).map(|x| x.round() as i64).unwrap_or(1))
 }
 
 /// `GET /portfolio/positions` data.
@@ -386,6 +397,13 @@ impl KiteOrderParams {
     }
 }
 
+impl KiteTrade {
+    /// Filled quantity: `quantity`, falling back to `filled`.
+    pub fn filled_quantity(&self) -> i64 {
+        self.quantity.or(self.filled).unwrap_or(0)
+    }
+}
+
 /// Form parameters of `PUT /orders/regular/{order_id}`. Absent fields are not sent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KiteModifyParams {
@@ -394,6 +412,34 @@ pub struct KiteModifyParams {
     pub price: Option<Paise>,
     pub trigger_price: Option<Paise>,
     pub validity: Option<String>,
+    /// `-1` (automatic) when the new order type is MARKET or SL-M.
+    pub market_protection: Option<i32>,
+}
+
+impl KiteModifyParams {
+    /// Form fields with prices as rupee strings.
+    pub fn to_form(&self) -> Vec<(&'static str, String)> {
+        let mut f = Vec::new();
+        if let Some(t) = &self.order_type {
+            f.push(("order_type", t.clone()));
+        }
+        if let Some(q) = self.quantity {
+            f.push(("quantity", q.to_string()));
+        }
+        if let Some(p) = self.price {
+            f.push(("price", money::paise_to_rupee_string(p)));
+        }
+        if let Some(p) = self.trigger_price {
+            f.push(("trigger_price", money::paise_to_rupee_string(p)));
+        }
+        if let Some(v) = &self.validity {
+            f.push(("validity", v.clone()));
+        }
+        if let Some(mp) = self.market_protection {
+            f.push(("market_protection", mp.to_string()));
+        }
+        f
+    }
 }
 
 /// One order in the JSON body of `POST /margins/orders`.
@@ -528,6 +574,92 @@ pub struct KiteHistorical {
 // Endpoints
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Conversions to IPC shapes (used by the market facade)
+// ---------------------------------------------------------------------------
+
+fn depth_view(d: &KiteDepth) -> Depth {
+    let level = |l: &KiteDepthLevel| Level { price_paise: l.price, quantity: l.quantity, orders: l.orders };
+    Depth { buy: d.buy.iter().map(level).collect(), sell: d.sell.iter().map(level).collect() }
+}
+
+fn oi_value(v: Option<f64>) -> Option<i64> {
+    v.filter(|x| x.is_finite()).map(|x| x.round() as i64)
+}
+
+impl KiteQuote {
+    /// `QuoteView` for an instrument identified in OpenAlgo format.
+    pub fn to_quote_view(&self, symbol: &str, exchange: &str) -> QuoteView {
+        QuoteView {
+            symbol: symbol.to_string(),
+            exchange: exchange.to_string(),
+            token: self.instrument_token,
+            ltp_paise: self.last_price,
+            last_quantity: self.last_quantity,
+            average_price_paise: self.average_price,
+            volume: self.volume,
+            buy_quantity: self.buy_quantity,
+            sell_quantity: self.sell_quantity,
+            open_paise: self.ohlc.open,
+            high_paise: self.ohlc.high,
+            low_paise: self.ohlc.low,
+            close_paise: self.ohlc.close,
+            net_change_paise: self.net_change,
+            lower_circuit_paise: self.lower_circuit_limit,
+            upper_circuit_paise: self.upper_circuit_limit,
+            oi: oi_value(self.oi),
+            oi_day_high: oi_value(self.oi_day_high),
+            oi_day_low: oi_value(self.oi_day_low),
+            last_trade_time_ms: self.last_trade_time.as_deref().and_then(parse_ist_datetime),
+            timestamp_ms: self.timestamp.as_deref().and_then(parse_ist_datetime),
+            depth: self.depth.as_ref().map(depth_view),
+        }
+    }
+}
+
+/// Parses a Kite candle timestamp (`2017-12-15T09:15:00+0530`) to UTC epoch ms.
+pub fn parse_candle_time(v: &serde_json::Value) -> Option<i64> {
+    let s = v.as_str()?;
+    chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%z")
+        .or_else(|_| chrono::DateTime::parse_from_rfc3339(s))
+        .ok()
+        .map(|d| d.timestamp_millis())
+        .or_else(|| parse_ist_datetime(s))
+}
+
+fn candle_price(v: Option<&serde_json::Value>) -> Option<Paise> {
+    v.and_then(|x| x.as_f64()).and_then(money::rupees_f64_to_paise)
+}
+
+impl KiteHistorical {
+    /// Candles in paise. Malformed records are skipped (never a fake zero).
+    pub fn to_candles(&self) -> Vec<Candle> {
+        self.candles
+            .iter()
+            .filter_map(|c| {
+                Some(Candle {
+                    t: parse_candle_time(c.first()?)?,
+                    o_paise: candle_price(c.get(1))?,
+                    h_paise: candle_price(c.get(2))?,
+                    l_paise: candle_price(c.get(3))?,
+                    c_paise: candle_price(c.get(4))?,
+                    v: c.get(5).and_then(|x| x.as_f64()).map(|x| x.round() as i64).unwrap_or(0),
+                    oi: c.get(6).and_then(|x| x.as_f64()).map(|x| x.round() as i64),
+                })
+            })
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Endpoints
+// ---------------------------------------------------------------------------
+
+/// Kite's maximum instruments per `GET /quote` call.
+pub const QUOTE_MAX_KEYS: usize = 500;
+/// Kite's maximum instruments per `GET /quote/ltp` call.
+pub const LTP_MAX_KEYS: usize = 1000;
+
 impl KiteClient {
     /// `POST /session/token` (form `api_key`, `request_token`, `checksum`; 15 s;
     /// never retried). No `Authorization` header.
@@ -537,26 +669,33 @@ impl KiteClient {
         request_token: &str,
         checksum: &str,
     ) -> Result<KiteSessionData, KiteError> {
-        let _ = (api_key, request_token, checksum);
-        Err(KiteError::not_implemented("POST /session/token"))
+        let req = KiteRequest::post("/session/token")
+            .form(vec![
+                ("api_key", api_key.to_string()),
+                ("request_token", request_token.to_string()),
+                ("checksum", checksum.to_string()),
+            ])
+            .timeout(timeouts::SESSION_TOKEN);
+        self.send(req, None).await
     }
 
     /// `DELETE /session/token?api_key=..&access_token=..` (10 s).
     pub async fn delete_session(&self, auth: &KiteAuth) -> Result<(), KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("DELETE /session/token"))
+        let req = KiteRequest::delete("/session/token")
+            .query("api_key", auth.api_key.clone())
+            .query("access_token", auth.access_token.as_str().to_string());
+        let _: serde_json::Value = self.send(req, None).await?;
+        Ok(())
     }
 
     /// `GET /user/profile` (10 s). Also used to confirm a suspected dead session.
     pub async fn profile(&self, auth: &KiteAuth) -> Result<KiteProfile, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /user/profile"))
+        self.send(KiteRequest::get("/user/profile"), Some(auth)).await
     }
 
     /// `GET /user/margins` (both segments).
     pub async fn margins(&self, auth: &KiteAuth) -> Result<KiteMargins, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /user/margins"))
+        self.send(KiteRequest::get("/user/margins"), Some(auth)).await
     }
 
     /// `GET /instruments` (120 s total, 10 s connect). Returns the raw body; the
@@ -566,21 +705,40 @@ impl KiteClient {
         auth: &KiteAuth,
         on_progress: &(dyn Fn(u64) + Send + Sync),
     ) -> Result<Vec<u8>, KiteError> {
-        let _ = (auth, on_progress);
-        Err(KiteError::not_implemented("GET /instruments"))
+        let req = KiteRequest::get("/instruments").timeout(timeouts::INSTRUMENTS_TOTAL);
+        self.send_raw(req, Some(auth), on_progress).await
     }
 
-    /// `GET /quote?i=EXCHANGE:TRADINGSYMBOL...` (up to 500 keys, URL-encoded;
-    /// shared 1 per second limiter).
+    /// `GET /quote?i=EXCHANGE:TRADINGSYMBOL...` (up to 500 keys per call,
+    /// URL-encoded; shared 1 per second limiter). More keys are split into
+    /// several calls, each waiting for the limiter.
     pub async fn quote(&self, auth: &KiteAuth, keys: &[String]) -> Result<HashMap<String, KiteQuote>, KiteError> {
-        let _ = (auth, keys);
-        Err(KiteError::not_implemented("GET /quote"))
+        let mut out = HashMap::new();
+        for chunk in keys.chunks(QUOTE_MAX_KEYS) {
+            self.quote_limiter().acquire().await;
+            let mut req = KiteRequest::get("/quote");
+            for k in chunk {
+                req = req.query("i", k.clone());
+            }
+            let part: HashMap<String, KiteQuote> = self.send(req, Some(auth)).await?;
+            out.extend(part);
+        }
+        Ok(out)
     }
 
     /// `GET /quote/ltp?i=...` (shared 1 per second limiter).
     pub async fn ltp(&self, auth: &KiteAuth, keys: &[String]) -> Result<HashMap<String, KiteLtp>, KiteError> {
-        let _ = (auth, keys);
-        Err(KiteError::not_implemented("GET /quote/ltp"))
+        let mut out = HashMap::new();
+        for chunk in keys.chunks(LTP_MAX_KEYS) {
+            self.quote_limiter().acquire().await;
+            let mut req = KiteRequest::get("/quote/ltp");
+            for k in chunk {
+                req = req.query("i", k.clone());
+            }
+            let part: HashMap<String, KiteLtp> = self.send(req, Some(auth)).await?;
+            out.extend(part);
+        }
+        Ok(out)
     }
 
     /// `GET /instruments/historical/{token}/{interval}?from=..&to=..&oi=1`
@@ -593,14 +751,19 @@ impl KiteClient {
         from: &str,
         to: &str,
     ) -> Result<KiteHistorical, KiteError> {
-        let _ = (auth, token, interval, from, to);
-        Err(KiteError::not_implemented("GET /instruments/historical"))
+        self.history_limiter().acquire().await;
+        let req = KiteRequest::get(format!("/instruments/historical/{token}/{}", interval.kite_word()))
+            .query("from", from.to_string())
+            .query("to", to.to_string())
+            .query("oi", "1");
+        self.send(req, Some(auth)).await
     }
 
     /// `POST /orders/regular` (5 s, never retried; timeout after send is `Unknown`).
     pub async fn place_order(&self, auth: &KiteAuth, params: &KiteOrderParams) -> Result<KiteOrderId, KiteError> {
-        let _ = (auth, params);
-        Err(KiteError::not_implemented("POST /orders/regular"))
+        self.order_limiter().acquire().await;
+        let req = KiteRequest::post("/orders/regular").form(params.to_form()).order_write();
+        self.send(req, Some(auth)).await
     }
 
     /// `PUT /orders/regular/{order_id}` (5 s, never retried).
@@ -610,44 +773,49 @@ impl KiteClient {
         order_id: &str,
         params: &KiteModifyParams,
     ) -> Result<KiteOrderId, KiteError> {
-        let _ = (auth, order_id, params);
-        Err(KiteError::not_implemented("PUT /orders/regular"))
+        check_order_id(order_id)?;
+        self.order_limiter().acquire().await;
+        let req = KiteRequest::put(format!("/orders/regular/{order_id}")).form(params.to_form()).order_write();
+        self.send(req, Some(auth)).await
     }
 
     /// `DELETE /orders/regular/{order_id}` (5 s, never retried).
     pub async fn cancel_order(&self, auth: &KiteAuth, order_id: &str) -> Result<KiteOrderId, KiteError> {
-        let _ = (auth, order_id);
-        Err(KiteError::not_implemented("DELETE /orders/regular"))
+        check_order_id(order_id)?;
+        self.order_limiter().acquire().await;
+        let req = KiteRequest::delete(format!("/orders/regular/{order_id}")).order_write();
+        self.send(req, Some(auth)).await
     }
 
     /// `GET /orders` (today's orderbook).
     pub async fn orders(&self, auth: &KiteAuth) -> Result<Vec<KiteOrder>, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /orders"))
+        let v: Option<Vec<KiteOrder>> = self.send(KiteRequest::get("/orders"), Some(auth)).await?;
+        Ok(v.unwrap_or_default())
     }
 
     /// `GET /orders/{order_id}` (state history of one order, oldest first).
     pub async fn order_history(&self, auth: &KiteAuth, order_id: &str) -> Result<Vec<KiteOrder>, KiteError> {
-        let _ = (auth, order_id);
-        Err(KiteError::not_implemented("GET /orders/{order_id}"))
+        check_order_id(order_id)?;
+        let v: Option<Vec<KiteOrder>> = self.send(KiteRequest::get(format!("/orders/{order_id}")), Some(auth)).await?;
+        Ok(v.unwrap_or_default())
     }
 
     /// `GET /trades`.
     pub async fn trades(&self, auth: &KiteAuth) -> Result<Vec<KiteTrade>, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /trades"))
+        let v: Option<Vec<KiteTrade>> = self.send(KiteRequest::get("/trades"), Some(auth)).await?;
+        Ok(v.unwrap_or_default())
     }
 
     /// `GET /portfolio/positions`.
     pub async fn positions(&self, auth: &KiteAuth) -> Result<KitePositions, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /portfolio/positions"))
+        let v: Option<KitePositions> = self.send(KiteRequest::get("/portfolio/positions"), Some(auth)).await?;
+        Ok(v.unwrap_or_default())
     }
 
     /// `GET /portfolio/holdings`.
     pub async fn holdings(&self, auth: &KiteAuth) -> Result<Vec<KiteHolding>, KiteError> {
-        let _ = auth;
-        Err(KiteError::not_implemented("GET /portfolio/holdings"))
+        let v: Option<Vec<KiteHolding>> = self.send(KiteRequest::get("/portfolio/holdings"), Some(auth)).await?;
+        Ok(v.unwrap_or_default())
     }
 
     /// `POST /margins/orders` (JSON body). Used once per paper order at placement.
@@ -656,9 +824,21 @@ impl KiteClient {
         auth: &KiteAuth,
         orders: &[KiteMarginOrderParams],
     ) -> Result<Vec<KiteOrderMargin>, KiteError> {
-        let _ = (auth, orders);
-        Err(KiteError::not_implemented("POST /margins/orders"))
+        let body = serde_json::to_value(orders)
+            .map_err(|e| KiteError::NotSent { message: format!("Could not encode the margin request: {e}") })?;
+        self.send(KiteRequest::post("/margins/orders").json(body), Some(auth)).await
     }
+}
+
+/// Order ids go into the URL path: digits and letters only.
+fn check_order_id(order_id: &str) -> Result<(), KiteError> {
+    if order_id.is_empty() || !order_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(KiteError::Rejected {
+            error_type: "InputException".into(),
+            message: "The order id is not valid.".into(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -683,6 +863,85 @@ mod tests {
         let f = p.to_form();
         assert!(f.contains(&("price", "5123.00".to_string())));
         assert!(!f.iter().any(|(k, _)| *k == "trigger_price" || *k == "market_protection"));
+    }
+
+    #[test]
+    fn trade_quantity_prefers_quantity_then_filled() {
+        let base = serde_json::json!({
+            "trade_id": "1", "order_id": "2", "tradingsymbol": "SBIN", "exchange": "NSE",
+            "transaction_type": "BUY", "product": "CNC", "average_price": 420.65
+        });
+        let mut a = base.clone();
+        a["quantity"] = 5.into();
+        a["filled"] = 3.into();
+        let t: KiteTrade = serde_json::from_value(a).unwrap();
+        assert_eq!(t.filled_quantity(), 5);
+        assert_eq!(t.average_price, 42065);
+        let mut b = base.clone();
+        b["filled"] = 3.into();
+        assert_eq!(serde_json::from_value::<KiteTrade>(b).unwrap().filled_quantity(), 3);
+    }
+
+    #[test]
+    fn position_multiplier_is_lenient() {
+        let p: KitePosition = serde_json::from_value(serde_json::json!({
+            "tradingsymbol": "CRUDEOIL26DECFUT", "exchange": "MCX", "product": "NRML",
+            "quantity": 1, "multiplier": 100.0, "buy_value": 512300.0, "sell_value": 0
+        }))
+        .unwrap();
+        assert_eq!(p.multiplier, 100);
+        assert_eq!(p.buy_value, Some(51_230_000));
+    }
+
+    #[test]
+    fn modify_form_skips_absent_fields() {
+        let m = KiteModifyParams {
+            order_type: Some("SL-M".into()),
+            quantity: Some(2),
+            price: None,
+            trigger_price: Some(510000),
+            validity: Some("DAY".into()),
+            market_protection: Some(-1),
+        };
+        let f = m.to_form();
+        assert!(f.contains(&("trigger_price", "5100.00".to_string())));
+        assert!(f.contains(&("market_protection", "-1".to_string())));
+        assert!(!f.iter().any(|(k, _)| *k == "price"));
+    }
+
+    #[test]
+    fn quote_converts_to_view() {
+        let q: KiteQuote = serde_json::from_value(serde_json::json!({
+            "instrument_token": 147523591u32, "timestamp": "2026-12-10 15:45:56",
+            "last_trade_time": "2026-12-10 15:45:52", "last_price": 5123.0, "volume": 1000,
+            "ohlc": { "open": 5100.0, "high": 5150.5, "low": 5090.0, "close": 5110.0 },
+            "net_change": 0, "oi": 12345.0,
+            "depth": { "buy": [{ "price": 5122.0, "quantity": 3, "orders": 2 }], "sell": [] }
+        }))
+        .unwrap();
+        let v = q.to_quote_view("CRUDEOIL18DEC26FUT", "MCX");
+        assert_eq!(v.ltp_paise, 512300);
+        assert_eq!(v.high_paise, Some(515050));
+        assert_eq!(v.oi, Some(12345));
+        assert_eq!(v.timestamp_ms, crate::clock::parse_ist_datetime("2026-12-10 15:45:56"));
+        assert_eq!(v.depth.unwrap().buy[0].price_paise, 512200);
+    }
+
+    #[test]
+    fn candles_convert_and_skip_bad_rows() {
+        let h: KiteHistorical = serde_json::from_value(serde_json::json!({ "candles": [
+            ["2017-12-15T09:15:00+0530", 1704.5, 1705, 1699.25, 1702.8, 2499, 10],
+            ["2017-12-15T09:16:00+0530", 1702, 1702, 1698.15, 1698.15, 1271],
+            ["garbage", 1, 1, 1, 1, 1]
+        ]}))
+        .unwrap();
+        let c = h.to_candles();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].t, crate::clock::ist_ms(2017, 12, 15, 9, 15, 0));
+        assert_eq!(c[0].o_paise, 170450);
+        assert_eq!(c[0].oi, Some(10));
+        assert_eq!(c[1].oi, None);
+        assert_eq!(c[1].v, 1271);
     }
 
     #[test]

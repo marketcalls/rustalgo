@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use crate::clock::SharedClock;
 use crate::events::EventBus;
-use crate::symbols::IndexHandle;
+use crate::events::AppEvent;
+use crate::symbols::{IndexHandle, InstrumentIndex};
+use crate::types::TickView;
 
-use super::latest::LatestStore;
+use super::latest::{Drained, LatestStore};
 
 /// Flush delay armed by the first dirty tick.
 pub const FLUSH_DELAY: Duration = Duration::from_millis(150);
@@ -24,9 +26,26 @@ pub fn spawn(
     index: IndexHandle,
     clock: SharedClock,
 ) -> tauri::async_runtime::JoinHandle<()> {
-    let _ = (latest, bus, index, clock);
+    let consumer = latest.register("ui-ticks", false);
     tauri::async_runtime::spawn(async move {
-        // AGENT STREAM: register a consumer, wait on `changed()`, sleep
-        // FLUSH_DELAY once, drain, map to TickView, publish AppEvent::Ticks.
+        loop {
+            // Nothing runs until a tick marks something dirty.
+            consumer.changed().await;
+            // The first dirty tick arms one flush; ticks arriving meanwhile
+            // are conflated into the same batch.
+            tokio::time::sleep(FLUSH_DELAY).await;
+            let batch = batch_views(&consumer.drain(), &index.load(), clock.now_utc_ms());
+            if !batch.is_empty() {
+                bus.publish(None, AppEvent::Ticks(batch));
+            }
+        }
     })
+}
+
+/// Maps drained slots to `TickView`s; tokens missing from the index are left out.
+pub fn batch_views(drained: &[Drained], index: &InstrumentIndex, now_ms: i64) -> Vec<TickView> {
+    drained
+        .iter()
+        .filter_map(|d| index.by_token(d.slot.token).map(|rec| d.slot.to_tick_view(rec, now_ms)))
+        .collect()
 }
