@@ -1,0 +1,25 @@
+node_modules
+dist
+dist-ssr
+*.local
+src-tauri/target
+src-tauri/gen
+*.log
+.env
+.env.*
+
+# RustAlgo publishing rules
+# Private research notes (contain local paths and third-party excerpts)
+docs/openalgo-notes/
+# Local databases and runtime data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+logs/
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx

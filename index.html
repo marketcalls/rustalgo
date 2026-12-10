@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Algo App - LIVE</title>
+    <!--
+      Applies the saved theme before first paint so the window never flashes.
+      Light is the default. The key must match THEME_STORAGE_KEY in src/lib/utils.ts.
+      Inline script is allowed by Tauri: it hashes inline scripts into the CSP at build time.
+    -->
+    <script>
+      (function () {
+        var theme = "light";
+        try {
+          var saved = window.localStorage.getItem("algo-app-theme");
+          if (saved === "dark" || saved === "light") theme = saved;
+        } catch (e) {}
+        var root = document.documentElement;
+        if (theme === "dark") root.classList.add("dark");
+        else root.classList.remove("dark");
+        root.style.colorScheme = theme;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

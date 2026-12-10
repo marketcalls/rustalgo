@@ -1,0 +1,142 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Dark mode is a class on the html element, applied before first paint by index.html. */
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Design tokens for Algo App. Our own values (oklch).
+  Light is the default theme. Dark is optional and persisted in localStorage.
+  Mode colours (mode-live, mode-paper) are separate from P&L and side colours.
+*/
+:root {
+  --radius: 0.5rem;
+
+  --background: oklch(0.99 0.002 250);
+  --foreground: oklch(0.22 0.02 255);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.02 255);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.22 0.02 255);
+  --primary: oklch(0.36 0.06 255);
+  --primary-foreground: oklch(0.98 0.005 250);
+  --secondary: oklch(0.95 0.008 250);
+  --secondary-foreground: oklch(0.26 0.03 255);
+  --muted: oklch(0.955 0.006 250);
+  --muted-foreground: oklch(0.52 0.02 255);
+  --accent: oklch(0.94 0.012 250);
+  --accent-foreground: oklch(0.26 0.03 255);
+  --destructive: oklch(0.56 0.2 27);
+  --destructive-foreground: oklch(0.98 0.005 250);
+  --border: oklch(0.9 0.008 250);
+  --input: oklch(0.88 0.01 250);
+  --ring: oklch(0.6 0.08 255);
+
+  --profit: oklch(0.55 0.15 150);
+  --loss: oklch(0.56 0.2 27);
+  --buy: oklch(0.52 0.16 255);
+  --sell: oklch(0.64 0.17 50);
+  --warning: oklch(0.72 0.15 80);
+  --success: oklch(0.56 0.14 155);
+  --info: oklch(0.56 0.12 235);
+  --mode-live: oklch(0.53 0.22 27);
+  --mode-live-foreground: oklch(0.99 0 0);
+  --mode-paper: oklch(0.52 0.17 258);
+  --mode-paper-foreground: oklch(0.99 0 0);
+}
+
+.dark {
+  --background: oklch(0.18 0.012 255);
+  --foreground: oklch(0.93 0.008 250);
+  --card: oklch(0.21 0.014 255);
+  --card-foreground: oklch(0.93 0.008 250);
+  --popover: oklch(0.21 0.014 255);
+  --popover-foreground: oklch(0.93 0.008 250);
+  --primary: oklch(0.86 0.03 250);
+  --primary-foreground: oklch(0.22 0.02 255);
+  --secondary: oklch(0.27 0.016 255);
+  --secondary-foreground: oklch(0.93 0.008 250);
+  --muted: oklch(0.26 0.014 255);
+  --muted-foreground: oklch(0.7 0.015 250);
+  --accent: oklch(0.29 0.018 255);
+  --accent-foreground: oklch(0.93 0.008 250);
+  --destructive: oklch(0.64 0.19 27);
+  --destructive-foreground: oklch(0.98 0.005 250);
+  --border: oklch(0.32 0.016 255);
+  --input: oklch(0.34 0.018 255);
+  --ring: oklch(0.62 0.06 255);
+
+  --profit: oklch(0.72 0.15 150);
+  --loss: oklch(0.68 0.19 27);
+  --buy: oklch(0.7 0.13 255);
+  --sell: oklch(0.75 0.15 55);
+  --warning: oklch(0.8 0.14 85);
+  --success: oklch(0.72 0.14 155);
+  --info: oklch(0.72 0.11 235);
+  --mode-live: oklch(0.62 0.21 27);
+  --mode-live-foreground: oklch(0.99 0 0);
+  --mode-paper: oklch(0.64 0.15 258);
+  --mode-paper-foreground: oklch(0.99 0 0);
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-profit: var(--profit);
+  --color-loss: var(--loss);
+  --color-buy: var(--buy);
+  --color-sell: var(--sell);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-info: var(--info);
+  --color-mode-live: var(--mode-live);
+  --color-mode-live-foreground: var(--mode-live-foreground);
+  --color-mode-paper: var(--mode-paper);
+  --color-mode-paper-foreground: var(--mode-paper-foreground);
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-size: 14px;
+  }
+  /* Tabular numerals everywhere numbers are shown. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+}
