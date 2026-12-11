@@ -1,0 +1,188 @@
+# Build RustAlgo installers for Windows, macOS and Linux.
+#
+# - Push a tag such as v0.1.0 (it must match the version in tauri.conf.json,
+#   package.json and Cargo.toml): the installers are attached to a DRAFT
+#   GitHub release. Review it on the Releases page, then publish it.
+# - Run the workflow by hand (Actions tab, "Release", "Run workflow"): the
+#   installers are uploaded as workflow artifacts on the run page. Tick
+#   "create_release" to also attach them to a draft release.
+#
+# Code signing is optional. Without secrets, Windows installers are unsigned
+# and macOS apps are ad-hoc signed; see docs/releasing.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: Attach the installers to a draft GitHub release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Check version and prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the versions agree
+        id: version
+        shell: bash
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pv=$(node -p "require('./package.json').version")
+          cv=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)
+          if [ "$v" != "$pv" ] || [ "$v" != "$cv" ]; then
+            echo "::error::Versions differ: tauri.conf.json $v, package.json $pv, Cargo.toml $cv"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app version v$v"
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Create or reuse the draft release
+        id: release
+        if: github.event_name == 'push' || inputs.create_release
+        uses: actions/github-script@v9
+        env:
+          TAG: v${{ steps.version.outputs.version }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const tag = process.env.TAG;
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
+            let release = releases.find((r) => r.tag_name === tag);
+            if (release && !release.draft) {
+              core.setFailed(`Release ${tag} is already published. Raise the version before building again.`);
+              return;
+            }
+            if (!release) {
+              const body = [
+                'Installers for Windows, macOS and Linux are attached below.',
+                '',
+                '| Platform | File |',
+                '| --- | --- |',
+                '| Windows 10 and 11 (x64) | `RustAlgo_<version>_x64-setup.exe` or `RustAlgo_<version>_x64_en-US.msi` |',
+                '| macOS 11 or later (Apple silicon and Intel) | `RustAlgo_<version>_universal.dmg` |',
+                '| Linux x64 | `.AppImage`, `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) ending in amd64 or x86_64 |',
+                '| Linux ARM64 | `.AppImage`, `.deb` or `.rpm` ending in arm64 or aarch64 |',
+                '',
+                'These builds are not signed by a trusted certificate yet:',
+                '- Windows: SmartScreen may say "Windows protected your PC". Choose More info, then Run anyway.',
+                '- macOS: open the app once, then go to System Settings, Privacy and Security, and choose Open Anyway.',
+                '',
+                'RustAlgo is early software and is not affiliated with Zerodha. Test in PAPER mode first.',
+              ].join('\n');
+              release = (await github.rest.repos.createRelease({
+                owner, repo,
+                tag_name: tag,
+                target_commitish: context.sha,
+                name: `RustAlgo ${tag}`,
+                body,
+                draft: true,
+                prerelease: true,
+              })).data;
+              core.info(`Created draft release ${release.id} for ${tag}`);
+            } else {
+              core.info(`Reusing draft release ${release.id} for ${tag}`);
+            }
+            core.setOutput('id', String(release.id));
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            args: ""
+          - name: macos-universal
+            os: macos-latest
+            args: --target universal-apple-darwin
+          - name: linux-x64
+            os: ubuntu-22.04
+            args: ""
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            args: ""
+    runs-on: ${{ matrix.os }}
+    env:
+      HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev pkg-config patchelf file
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install npm packages
+        run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.name }}
+
+      # Only when the Apple secrets exist: sign with a Developer ID and notarize.
+      # Without them the app is ad-hoc signed (bundle.macOS.signingIdentity "-").
+      - name: Enable Apple signing and notarization
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERTIFICATE == 'true'
+        shell: bash
+        env:
+          IN_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          IN_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IN_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          IN_APPLE_ID: ${{ secrets.APPLE_ID }}
+          IN_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          IN_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          {
+            echo "APPLE_CERTIFICATE=$IN_APPLE_CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$IN_APPLE_CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IN_APPLE_SIGNING_IDENTITY"
+            echo "APPLE_ID=$IN_APPLE_ID"
+            echo "APPLE_PASSWORD=$IN_APPLE_PASSWORD"
+            echo "APPLE_TEAM_ID=$IN_APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Build installers
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: ${{ matrix.args }}
+          uploadWorkflowArtifacts: true
+          retryAttempts: 1

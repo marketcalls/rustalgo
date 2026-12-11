@@ -9,8 +9,10 @@
 //! `Zeroizing<String>` and never cross IPC or reach logs; `Debug` output of
 //! every type here is redacted.
 //!
-//! keyring 3 needs the `windows-native` (and apple, linux) features; without
-//! them it silently uses a mock store. Calls are blocking but fast; call them
+//! keyring 3 needs a native store feature for every platform; without one it
+//! silently uses a mock store. Windows uses Credential Manager, macOS the
+//! Keychain, and Linux the Secret Service (GNOME Keyring or KWallet) with the
+//! kernel keyring as a cache (`linux-native-sync-persistent`). Calls are blocking but fast; call them
 //! from `spawn_blocking` when on a hot async path.
 //!
 //! Persistence on Windows: keyring 3.6 writes Windows Credential Manager
@@ -48,13 +50,13 @@ pub trait SecretStore: Send + Sync + 'static {
     fn delete(&self, account: &str) -> AppResult<()>;
 }
 
-/// The OS credential store (Windows Credential Manager on Windows).
+/// The OS credential store (Credential Manager, Keychain or Secret Service).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeyringStore;
 
 fn keyring_err(op: &str, e: keyring::Error) -> AppError {
     // keyring errors never include the secret value.
-    AppError::internal(format!("The Windows credential store could not {op} a saved credential."))
+    AppError::internal(format!("The system credential store could not {op} a saved credential."))
         .with_detail(e.to_string())
 }
 

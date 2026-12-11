@@ -25,7 +25,9 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "gzip", "json", "http2", "charset"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 rusqlite = { version = "0.37.0", features = ["bundled"] }
-keyring = { version = "3.6.3", features = ["windows-native", "apple-native", "linux-native"] }
+# Linux: Secret Service (GNOME Keyring, KWallet) keeps credentials across reboots;
+# the kernel keyring alone (linux-native) loses them at logout.
+keyring = { version = "3.6.3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
 csv = "1.4.0"
 flate2 = "1.1.11"
 sha2 = "0.10.9"

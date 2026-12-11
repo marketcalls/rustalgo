@@ -218,7 +218,7 @@ function CredentialsCard({ session }: { session: SessionView }) {
             />
           )}
           <p className="text-xs text-muted-foreground">
-            The secret is stored in the Windows credential store. It is never shown again or sent to this window.
+            The secret is stored in the system credential store (Windows Credential Manager, macOS Keychain or the Linux keyring). It is never shown again or sent to this window.
           </p>
           {errors.apiSecret && <p id="api-secret-error" className="text-xs text-loss">{errors.apiSecret.message}</p>}
         </div>

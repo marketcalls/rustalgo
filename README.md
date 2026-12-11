@@ -38,14 +38,22 @@ RustAlgo is a desktop trading app for Zerodha Kite Connect, built with Rust, Tau
 | Storage | SQLite (WAL) and the OS credential store |
 | Broker | Zerodha Kite Connect v3 |
 
-## Getting started
+## Download
+
+Installers for Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and ARM64; AppImage, deb and rpm) are built by GitHub Actions and attached to each release on the [Releases page](https://github.com/marketcalls/rustalgo/releases). The builds are not signed by a trusted certificate yet:
+
+- Windows: if SmartScreen says "Windows protected your PC", choose More info, then Run anyway.
+- macOS: after the first launch is blocked, open System Settings, Privacy and Security, and choose Open Anyway.
+- Linux: a Secret Service keyring (GNOME Keyring or KWallet) is needed to save the API secret.
+
+## Build from source
 
 Prerequisites:
 
 1. A Kite Connect app on the [Kite developer console](https://developers.kite.trade/) with the redirect URL `http://127.0.0.1:5000/zerodha/callback` (the same URL OpenAlgo uses; it can be changed in the app's Settings).
 2. Rust stable (on Windows, the MSVC toolchain with the Visual Studio C++ build tools).
-3. Node.js 20 or newer.
-4. WebView2 (included with Windows 11).
+3. Node.js 22 or newer.
+4. Platform libraries: WebView2 on Windows (included with Windows 11), nothing extra on macOS, and on Linux the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) plus `libdbus-1-dev`.
 
 Run in development mode:
 
@@ -70,6 +78,7 @@ cargo test
 - [docs/phase1-interfaces.md](docs/phase1-interfaces.md): module interfaces, IPC commands and events
 - [docs/phase1-testing.md](docs/phase1-testing.md): manual test guide
 - [docs/PRD.md](docs/PRD.md): first product requirements draft, to be rewritten for Phase 2
+- [docs/releasing.md](docs/releasing.md): how the installers are built and how to make a release
 
 ## Disclaimer
 

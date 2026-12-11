@@ -25,18 +25,48 @@
     ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
-      "capabilities": ["main-window"]
+      "capabilities": [
+        "main-window"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": "all",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Marketcalls",
+    "copyright": "Copyright (c) 2026 Marketcalls and OpenAlgo",
+    "license": "MIT",
+    "homepage": "https://github.com/marketcalls/rustalgo",
+    "category": "Finance",
+    "shortDescription": "Event-driven desktop trading app for Zerodha Kite Connect",
+    "longDescription": "RustAlgo is an event-driven desktop trading app for Zerodha Kite Connect with LIVE and PAPER modes, realtime market data and order management.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libdbus-1-3"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "dbus-libs"
+        ]
+      }
+    }
   }
 }
