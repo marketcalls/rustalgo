@@ -1,4 +1,5 @@
-# Build RustAlgo installers for Windows, macOS and Linux.
+# Build RustAlgo installers for Windows, macOS (Apple silicon, Intel and
+# universal) and Linux.
 #
 # - Push a tag such as v0.1.0 (it must match the version in tauri.conf.json,
 #   package.json and Cargo.toml): the installers are attached to a DRAFT
@@ -81,7 +82,9 @@ jobs:
                 '| Platform | File |',
                 '| --- | --- |',
                 '| Windows 10 and 11 (x64) | `RustAlgo_<version>_x64-setup.exe` or `RustAlgo_<version>_x64_en-US.msi` |',
-                '| macOS 11 or later (Apple silicon and Intel) | `RustAlgo_<version>_universal.dmg` |',
+                '| macOS 11 or later, Apple silicon (M1 and later) | `RustAlgo_<version>_aarch64.dmg` |',
+                '| macOS 11 or later, Intel | `RustAlgo_<version>_x64.dmg` |',
+                '| macOS 11 or later, either chip (larger download) | `RustAlgo_<version>_universal.dmg` |',
                 '| Linux x64 | `.AppImage`, `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) ending in amd64 or x86_64 |',
                 '| Linux ARM64 | `.AppImage`, `.deb` or `.rpm` ending in arm64 or aarch64 |',
                 '',
@@ -116,6 +119,12 @@ jobs:
           - name: windows-x64
             os: windows-latest
             args: ""
+          - name: macos-apple-silicon
+            os: macos-latest
+            args: --target aarch64-apple-darwin
+          - name: macos-intel
+            os: macos-latest
+            args: --target x86_64-apple-darwin
           - name: macos-universal
             os: macos-latest
             args: --target universal-apple-darwin

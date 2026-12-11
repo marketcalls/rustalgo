@@ -5,14 +5,16 @@ RustAlgo is built for Windows, macOS and Linux by GitHub Actions. Two workflows 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
 | `ci.yml` (CI) | every push to `main`, every pull request, or by hand | Frontend lint, unit tests and build; Rust build and tests on Windows, macOS and Linux |
-| `release.yml` (Release) | a pushed `v*` tag, or by hand | Builds the installers on four runners and attaches them to a draft release or to the workflow run |
+| `release.yml` (Release) | a pushed `v*` tag, or by hand | Builds the installers on six runners and attaches them to a draft release or to the workflow run |
 
 ## Installers produced
 
 | Runner | Installers |
 | --- | --- |
 | `windows-latest` | NSIS setup (`RustAlgo_<version>_x64-setup.exe`, per-user install) and MSI (`RustAlgo_<version>_x64_en-US.msi`) |
-| `macos-latest` | Universal app for Apple silicon and Intel: `RustAlgo_<version>_universal.dmg` and `RustAlgo.app.tar.gz` |
+| `macos-latest` (Apple silicon) | `RustAlgo_<version>_aarch64.dmg` for Apple silicon Macs (M1 and later) |
+| `macos-latest` (cross-compiled for Intel) | `RustAlgo_<version>_x64.dmg` for Intel Macs |
+| `macos-latest` (universal) | `RustAlgo_<version>_universal.dmg`, one larger app that runs on both |
 | `ubuntu-22.04` | Linux x64: `.AppImage`, `.deb` and `.rpm` |
 | `ubuntu-22.04-arm` | Linux ARM64: `.AppImage`, `.deb` and `.rpm` |
 
@@ -28,7 +30,7 @@ The Linux packages are built on Ubuntu 22.04 so that they also run on newer dist
    git push origin v0.1.0
    ```
 
-3. The Release workflow first checks that the tag matches the version in all three files. It then creates a draft release named `RustAlgo v0.1.0` and attaches the installers as each build finishes. A full run takes about 15 to 25 minutes.
+3. The Release workflow first checks that the tag matches the version in all three files. It then creates a draft release named `RustAlgo v0.1.0` and attaches the installers as each build finishes. A full run takes about 20 to 30 minutes.
 4. Open the Releases page and download and test the installers. Edit the notes if needed, then click Publish. Versions below 1.0.0, and versions with a suffix such as 1.1.0-beta.1, are marked as pre-releases.
 
 Running the workflow again for the same version reuses the draft and replaces its files. It refuses to touch a release that is already published, so raise the version instead.

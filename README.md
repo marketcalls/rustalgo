@@ -40,7 +40,7 @@ RustAlgo is a desktop trading app for Zerodha Kite Connect, built with Rust, Tau
 
 ## Download
 
-Installers for Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and ARM64; AppImage, deb and rpm) are built by GitHub Actions and attached to each release on the [Releases page](https://github.com/marketcalls/rustalgo/releases). The builds are not signed by a trusted certificate yet:
+Installers for Windows (x64), macOS (separate Apple silicon and Intel builds, plus a universal build that runs on both) and Linux (x64 and ARM64; AppImage, deb and rpm) are built by GitHub Actions and attached to each release on the [Releases page](https://github.com/marketcalls/rustalgo/releases). The builds are not signed by a trusted certificate yet:
 
 - Windows: if SmartScreen says "Windows protected your PC", choose More info, then Run anyway.
 - macOS: after the first launch is blocked, open System Settings, Privacy and Security, and choose Open Anyway.
