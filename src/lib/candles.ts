@@ -25,9 +25,11 @@ const INTERVAL_MS: Record<Exclude<HistoryInterval, "day">, number> = {
   "60minute": 3_600_000,
 };
 
-/** Session open offset from IST midnight: MCX 09:00, the rest 09:15. */
+/** Session open offset from IST midnight: MCX, MCX_INDEX, CDS and BCD 09:00, the rest 09:15. */
 export function sessionOpenOffsetMs(exchange: string): number {
-  return exchange.toUpperCase().startsWith("MCX") ? 9 * 3_600_000 : (9 * 60 + 15) * 60_000;
+  const x = exchange.toUpperCase();
+  if (x.startsWith("MCX") || x === "CDS" || x === "BCD") return 9 * 3_600_000;
+  return (9 * 60 + 15) * 60_000;
 }
 
 /** Start of the candle containing tMs (UTC epoch ms). */

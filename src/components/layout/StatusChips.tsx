@@ -83,7 +83,9 @@ export function feedChip(s: MdStatus): { text: string; tone: ChipTone; title: st
   }
 }
 
-function ChipButton({ chip, page }: { chip: { text: string; tone: ChipTone; title: string }; page: PageId }) {
+type ChipView = { text: string; tone: ChipTone; title: string };
+
+function ChipButton({ chip, page }: { chip: ChipView; page: PageId }) {
   const setPage = useApp((s) => s.setPage);
   return (
     <button type="button" className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPage(page)}>
@@ -94,15 +96,42 @@ function ChipButton({ chip, page }: { chip: { text: string; tone: ChipTone; titl
   );
 }
 
-export function StatusChips() {
+export type StatusChipId = "kite" | "instruments" | "feed";
+
+const ALL_CHIPS: readonly StatusChipId[] = ["kite", "instruments", "feed"];
+
+const CHIP_PAGE: Record<StatusChipId, PageId> = { kite: "settings", instruments: "instruments", feed: "dashboard" };
+
+interface StatusChipsProps {
+  /**
+   * False draws plain chips without buttons (a pop-out chart window has no
+   * pages to open).
+   */
+  interactive?: boolean;
+  /** The chips to draw, in order; all three when not given. */
+  show?: readonly StatusChipId[];
+}
+
+export function StatusChips({ interactive = true, show = ALL_CHIPS }: StatusChipsProps = {}) {
   const session = useApp((s) => s.session);
   const instruments = useApp((s) => s.instruments);
   const md = useApp((s) => s.md);
+  const chips: Record<StatusChipId, ChipView> = {
+    kite: kiteChip(session),
+    instruments: instrumentsChip(instruments),
+    feed: feedChip(md),
+  };
   return (
     <div className="flex items-center gap-2" aria-live="polite">
-      <ChipButton chip={kiteChip(session)} page="settings" />
-      <ChipButton chip={instrumentsChip(instruments)} page="instruments" />
-      <ChipButton chip={feedChip(md)} page="dashboard" />
+      {show.map((id) =>
+        interactive ? (
+          <ChipButton key={id} chip={chips[id]} page={CHIP_PAGE[id]} />
+        ) : (
+          <Chip key={id} tone={chips[id].tone} dot title={chips[id].title}>
+            {chips[id].text}
+          </Chip>
+        ),
+      )}
     </div>
   );
 }

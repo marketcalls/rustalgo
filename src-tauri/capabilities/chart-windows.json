@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "chart-windows",
+  "description": "Pop-out chart windows (labels chart-1 to chart-8), view only: listening to backend events and the read, market data and chart window commands a pop-out uses. No order, mode, credential, session or watchlist change. The kite-login window is in no capability.",
+  "windows": [
+    "chart-*"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-app-snapshot",
+    "allow-get-session",
+    "allow-get-md-status",
+    "allow-get-latest-ticks",
+    "allow-search-symbols",
+    "allow-md-subscribe",
+    "allow-md-unsubscribe",
+    "allow-md-release-owner",
+    "allow-md-release-window-owners",
+    "allow-get-chart-bars",
+    "allow-get-chart-window-init",
+    "allow-set-chart-window-instrument",
+    "allow-open-chart-window"
+  ]
+}

@@ -23,6 +23,10 @@ import type {
   BookView,
   BrokerConfigView,
   Candle,
+  ChartBars,
+  ChartBarsArgs,
+  ChartIntervalCode,
+  ChartWindowView,
   EventName,
   EventPayloads,
   HistoryArgs,
@@ -49,6 +53,8 @@ import type {
   TickView,
   UiEnvelope,
   UiSubscriptionOwner,
+  WatchlistSummary,
+  WatchlistView,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -137,6 +143,34 @@ export const getLatestTicks = (items: InstrumentRef[]): Promise<TickView[]> => c
 export const getQuotes = (items: InstrumentRef[]): Promise<QuoteView[]> => call("get_quotes", { items });
 export const getLtp = (items: InstrumentRef[]): Promise<LtpView[]> => call("get_ltp", { items });
 export const getHistory = (args: HistoryArgs): Promise<Candle[]> => call("get_history", { ...args });
+/** Removes one owner from every token. */
+export const mdReleaseOwner = (owner: UiSubscriptionOwner): Promise<void> => call("md_release_owner", { owner });
+/** Removes the calling window's chartView owners (and watchlist in main). Called once at pipeline start. */
+export const mdReleaseWindowOwners = (): Promise<void> => call("md_release_window_owners");
+/** Chart history over [fromMs, toMs], split by the backend into at most 10 Kite requests. */
+export const getChartBars = (args: ChartBarsArgs): Promise<ChartBars> => call("get_chart_bars", { ...args });
+
+// Chart windows (pop-outs)
+export const openChartWindow = (item: InstrumentRef, interval?: ChartIntervalCode): Promise<ChartWindowView> =>
+  call("open_chart_window", { symbol: item.symbol, exchange: item.exchange, interval });
+export const getChartWindowInit = (): Promise<ChartWindowView> => call("get_chart_window_init");
+export const setChartWindowInstrument = (item: InstrumentRef, interval: ChartIntervalCode): Promise<ChartWindowView> =>
+  call("set_chart_window_instrument", { symbol: item.symbol, exchange: item.exchange, interval });
+export const listChartWindows = (): Promise<ChartWindowView[]> => call("list_chart_windows");
+
+// Watchlists
+export const listWatchlists = (): Promise<WatchlistSummary[]> => call("list_watchlists");
+export const getWatchlist = (id: number): Promise<WatchlistView> => call("get_watchlist", { id });
+export const createWatchlist = (name: string): Promise<WatchlistSummary> => call("create_watchlist", { name });
+export const renameWatchlist = (id: number, name: string): Promise<WatchlistSummary> => call("rename_watchlist", { id, name });
+export const deleteWatchlist = (id: number): Promise<WatchlistSummary[]> => call("delete_watchlist", { id });
+export const reorderWatchlists = (ids: number[]): Promise<WatchlistSummary[]> => call("reorder_watchlists", { ids });
+export const addWatchlistItem = (watchlistId: number, item: InstrumentRef): Promise<WatchlistView> =>
+  call("add_watchlist_item", { watchlistId, item });
+export const removeWatchlistItem = (watchlistId: number, itemId: number): Promise<WatchlistView> =>
+  call("remove_watchlist_item", { watchlistId, itemId });
+export const reorderWatchlistItems = (watchlistId: number, itemIds: number[]): Promise<WatchlistView> =>
+  call("reorder_watchlist_items", { watchlistId, itemIds });
 
 // Mode
 export const getMode = (): Promise<Mode> => call("get_mode");

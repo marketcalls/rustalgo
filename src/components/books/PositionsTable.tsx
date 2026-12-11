@@ -1,6 +1,7 @@
 // Positions with live MTM: values from the last snapshot, overlaid with the
 // latest books:mtm row for the same key (LTP, P&L, unrealised).
 
+import { ChartAction, ChartSymbol, chartRowHandlers } from "@/components/books/ChartLaunch";
 import { Count, Money, Pnl } from "@/components/common/Num";
 import { EmptyState } from "@/components/common/States";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -50,13 +51,14 @@ export function PositionsTable({ rows, mode }: { rows: PositionRow[]; mode: Mode
           <TableHead className="text-right">Realised (Rs)</TableHead>
           <TableHead className="text-right">Unrealised (Rs)</TableHead>
           <TableHead className="text-right">P&amp;L (Rs)</TableHead>
+          <TableHead>Chart</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {live.map((r) => (
-          <TableRow key={r.key} className={cn(r.netQty === 0 && "text-muted-foreground")}>
+          <TableRow key={r.key} className={cn(r.netQty === 0 && "text-muted-foreground")} {...chartRowHandlers(r)}>
             <TableCell className="font-medium">
-              {r.symbol}
+              <ChartSymbol row={r} />
               {!r.symbolMapped && <span className="ml-1 text-xs text-muted-foreground">(Kite symbol)</span>}
             </TableCell>
             <TableCell>{r.exchange}</TableCell>
@@ -100,6 +102,9 @@ export function PositionsTable({ rows, mode }: { rows: PositionRow[]; mode: Mode
             <TableCell className="text-right font-semibold">
               <Pnl paise={r.pnlPaise} />
             </TableCell>
+            <TableCell>
+              <ChartAction row={r} />
+            </TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -115,6 +120,7 @@ export function PositionsTable({ rows, mode }: { rows: PositionRow[]; mode: Mode
           <TableCell className="text-right font-semibold">
             <Pnl paise={sum((r) => r.pnlPaise)} missingReason="A row has no value" />
           </TableCell>
+          <TableCell />
         </TableRow>
       </TableFooter>
     </Table>

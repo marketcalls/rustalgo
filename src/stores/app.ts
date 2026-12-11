@@ -18,6 +18,8 @@ import { applyTheme, readSavedTheme, type Theme } from "@/lib/utils";
 
 export type PageId =
   | "dashboard"
+  | "charts"
+  | "watchlist"
   | "orders"
   | "trades"
   | "positions"
@@ -29,6 +31,8 @@ export type PageId =
 
 export const PAGES: { id: PageId; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
+  { id: "charts", label: "Charts" },
+  { id: "watchlist", label: "Watchlist" },
   { id: "orders", label: "Orders" },
   { id: "trades", label: "Trades" },
   { id: "positions", label: "Positions" },
@@ -73,6 +77,8 @@ interface AppState {
   brokerConfig?: BrokerConfigView;
   theme: Theme;
   page: PageId;
+  /** The Charts page was shown once this run: it stays mounted from then on. */
+  chartsOpened: boolean;
   /** Instrument shown on the dashboard. Undefined means "use the backend default". */
   dashboardInstrument?: SymbolRow;
 
@@ -85,6 +91,8 @@ interface AppState {
   setModeSwitching: (v: boolean) => void;
   setBrokerConfig: (c: BrokerConfigView) => void;
   setTheme: (t: Theme) => void;
+  /** Takes a theme another window saved (storage event) without writing it back. */
+  adoptTheme: (t: Theme) => void;
   setPage: (p: PageId) => void;
   setDashboardInstrument: (r: SymbolRow | undefined) => void;
 }
@@ -100,6 +108,7 @@ export const useApp = create<AppState>((set) => ({
   modeSwitching: false,
   theme: readSavedTheme(),
   page: "dashboard",
+  chartsOpened: false,
 
   applySnapshot: (s) =>
     set((prev) => ({
@@ -124,7 +133,13 @@ export const useApp = create<AppState>((set) => ({
     applyTheme(theme);
     set({ theme });
   },
-  setPage: (page) => set({ page }),
+  adoptTheme: (theme) => {
+    const root = document.documentElement;
+    root.classList.toggle("dark", theme === "dark");
+    root.style.colorScheme = theme;
+    set({ theme });
+  },
+  setPage: (page) => set((s) => ({ page, chartsOpened: s.chartsOpened || page === "charts" })),
   setDashboardInstrument: (dashboardInstrument) => set({ dashboardInstrument }),
 }));
 

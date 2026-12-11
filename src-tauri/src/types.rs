@@ -12,6 +12,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{AppError, AppResult};
 use crate::money::Paise;
 
 // ---------------------------------------------------------------------------
@@ -337,11 +338,59 @@ impl MdMode {
     }
 }
 
+/// Interval codes offered in the chart widget's list (charts spec section 3.0,
+/// Amendment A): the eight native Kite intervals plus the derived ones the
+/// frontend builds with `withTimeframes`. Same order as `CHART_INTERVAL_CODES`
+/// in TypeScript. Chart windows may carry these and any other well-formed
+/// derived code ([`is_chart_interval_code`]).
+pub const CHART_INTERVALS: [&str; 16] =
+    ["1m", "2m", "3m", "4m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "1d", "1w", "1MO"];
+
+/// Interval a pop-out chart window opens with when none is given.
+pub const DEFAULT_CHART_INTERVAL: &str = "5m";
+
+/// True when `code` is `<n><unit>` with `n` of 1 to `max_digits` digits and no
+/// leading zero.
+fn is_count_with_unit(code: &str, unit: &str, max_digits: usize) -> bool {
+    let Some(digits) = code.strip_suffix(unit) else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.len() <= max_digits
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0')
+}
+
+/// True for a code in [`CHART_INTERVALS`] or a well-formed derived code the
+/// custom-interval dialog can produce: `^[1-9][0-9]{0,2}m$`, `^[1-9][0-9]?h$`,
+/// `^[1-9][0-9]?d$`, `^[1-9][0-9]?w$` or `^[1-9][0-9]?MO$` (case-sensitive).
+/// Seconds and tick codes are refused (Kite has no second data).
+pub fn is_chart_interval_code(code: &str) -> bool {
+    CHART_INTERVALS.contains(&code)
+        || is_count_with_unit(code, "m", 3)
+        || is_count_with_unit(code, "h", 2)
+        || is_count_with_unit(code, "d", 2)
+        || is_count_with_unit(code, "w", 2)
+        || is_count_with_unit(code, "MO", 2)
+}
+
+/// Longest pane id a chart owner may carry.
+pub const MAX_PANE_ID_CHARS: usize = 64;
+
+/// Owner of one chart pane's subscription. JSON `{ "window": "main", "pane": "<grid pane id>" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartViewOwner {
+    pub window: String,
+    pub pane: String,
+}
+
 /// Who wants a token subscribed. A token stays subscribed while it has an owner.
 ///
-/// JSON: unit variants are strings (`"dashboardView"`, `"positions"`, `"quotePanel"`);
-/// `PaperOrder` is `{ "paperOrder": "<order id>" }` and is only used inside Rust
-/// (the UI may not subscribe on behalf of a paper order).
+/// JSON: unit variants are strings (`"dashboardView"`, `"positions"`,
+/// `"quotePanel"`, `"watchlist"`); `PaperOrder` is `{ "paperOrder": "<order id>" }`
+/// and is only used inside Rust (the UI may not subscribe on behalf of a paper
+/// order); `ChartView` is `{ "chartView": { "window": "...", "pane": "..." } }`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubscriptionOwner {
@@ -349,12 +398,48 @@ pub enum SubscriptionOwner {
     PaperOrder(String),
     Positions,
     QuotePanel,
+    /// The Watchlist page (main window only).
+    Watchlist,
+    /// One chart pane in the main grid or in a pop-out chart window.
+    ChartView(ChartViewOwner),
 }
 
 impl SubscriptionOwner {
     /// True for owners the UI may pass to `md_subscribe`.
     pub fn ui_allowed(&self) -> bool {
         !matches!(self, SubscriptionOwner::PaperOrder(_))
+    }
+}
+
+/// Checks that the window `caller_label` may use `owner` (charts spec 4.1):
+/// - `PaperOrder`: never from the UI;
+/// - `ChartView`: only for the caller's own window (`main` or `chart-<n>`),
+///   with a pane id of 1 to 64 characters and no control characters;
+/// - every other owner: only from the main window.
+pub fn check_ui_owner(owner: &SubscriptionOwner, caller_label: &str) -> AppResult<()> {
+    match owner {
+        SubscriptionOwner::PaperOrder(_) => {
+            Err(AppError::validation("The UI cannot subscribe on behalf of a paper order."))
+        }
+        SubscriptionOwner::ChartView(cv) => {
+            let pane_len = cv.pane.chars().count();
+            let pane_ok = (1..=MAX_PANE_ID_CHARS).contains(&pane_len) && !cv.pane.chars().any(char::is_control);
+            if cv.window == caller_label && crate::events::is_ui_window(caller_label) && pane_ok {
+                Ok(())
+            } else {
+                Err(AppError::validation("A chart can only subscribe for its own window."))
+            }
+        }
+        SubscriptionOwner::DashboardView
+        | SubscriptionOwner::Positions
+        | SubscriptionOwner::QuotePanel
+        | SubscriptionOwner::Watchlist => {
+            if caller_label == "main" {
+                Ok(())
+            } else {
+                Err(AppError::validation("Only the main window can use this subscription owner."))
+            }
+        }
     }
 }
 
@@ -461,6 +546,12 @@ pub struct TickView {
     pub received_at_ms: i64,
     /// True when the last price is older than 10 s.
     pub stale: bool,
+    /// Highest LTP since the previous `md:ticks` batch (charts: intrabar highs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_high_paise: Option<Paise>,
+    /// Lowest LTP since the previous `md:ticks` batch (charts: intrabar lows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_low_paise: Option<Paise>,
 }
 
 /// One REST quote (`GET /quote`).
@@ -567,6 +658,69 @@ pub struct Candle {
     pub v: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oi: Option<i64>,
+}
+
+/// Reply of `get_chart_bars`: history over a range, split into Kite-sized requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartBars {
+    /// Sorted by `t`, one candle per `t`, paise.
+    pub candles: Vec<Candle>,
+    /// Effective range after clamping (UTC epoch ms).
+    pub from_ms: i64,
+    pub to_ms: i64,
+    /// Kite requests made (0 when the range was empty or in the future).
+    pub requests: u32,
+}
+
+/// One pop-out chart window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartWindowView {
+    /// `chart-1` to `chart-8`.
+    pub label: String,
+    pub symbol: String,
+    pub exchange: String,
+    /// Passes [`is_chart_interval_code`].
+    pub interval: String,
+    /// True when an open window was focused instead of opening a new one.
+    pub reused: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Watchlists
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchlistSummary {
+    pub id: i64,
+    pub name: String,
+    pub position: i64,
+    pub item_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchlistItemView {
+    pub id: i64,
+    pub symbol: String,
+    pub exchange: String,
+    pub position: i64,
+    /// False when not in the current master contract (expired, or index not loaded).
+    pub resolved: bool,
+    /// Present when resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<SymbolRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchlistView {
+    pub id: i64,
+    pub name: String,
+    pub position: i64,
+    pub items: Vec<WatchlistItemView>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1149,6 +1303,173 @@ mod tests {
             serde_json::json!({ "paperOrder": "PAPER-20261210-000001" })
         );
         assert!(MdMode::Ltp < MdMode::Quote && MdMode::Quote < MdMode::Full);
+    }
+
+    fn chart(window: &str, pane: &str) -> SubscriptionOwner {
+        SubscriptionOwner::ChartView(ChartViewOwner { window: window.into(), pane: pane.into() })
+    }
+
+    #[test]
+    fn new_owners_use_spec_json() {
+        assert_eq!(serde_json::to_value(SubscriptionOwner::Watchlist).unwrap(), "watchlist");
+        let back: SubscriptionOwner = serde_json::from_value(serde_json::json!("watchlist")).unwrap();
+        assert_eq!(back, SubscriptionOwner::Watchlist);
+        let o = chart("main", "p1");
+        let v = serde_json::to_value(&o).unwrap();
+        assert_eq!(v, serde_json::json!({ "chartView": { "window": "main", "pane": "p1" } }));
+        let back: SubscriptionOwner = serde_json::from_value(v).unwrap();
+        assert_eq!(back, o);
+        assert!(o.ui_allowed());
+    }
+
+    #[test]
+    fn ui_owner_check_follows_the_caller_window() {
+        use crate::error::ErrorKind;
+        let refuse = |o: &SubscriptionOwner, caller: &str, msg: &str| {
+            let e = check_ui_owner(o, caller).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Validation);
+            assert_eq!(e.message, msg, "{o:?} from {caller}");
+        };
+        // Paper order: never.
+        for caller in ["main", "chart-1"] {
+            refuse(&SubscriptionOwner::PaperOrder("P".into()), caller, "The UI cannot subscribe on behalf of a paper order.");
+        }
+        // Chart view: own window only, pane 1 to 64 characters without control characters.
+        assert!(check_ui_owner(&chart("main", "p1"), "main").is_ok());
+        assert!(check_ui_owner(&chart("chart-3", "single"), "chart-3").is_ok());
+        assert!(check_ui_owner(&chart("main", &"x".repeat(64)), "main").is_ok());
+        let own = "A chart can only subscribe for its own window.";
+        refuse(&chart("main", "p1"), "chart-3", own);
+        refuse(&chart("chart-3", "single"), "chart-4", own);
+        refuse(&chart("chart-3", "single"), "main", own);
+        refuse(&chart("kite-login", "single"), "kite-login", own);
+        refuse(&chart("main", ""), "main", own);
+        refuse(&chart("main", &"x".repeat(65)), "main", own);
+        refuse(&chart("main", "p\n1"), "main", own);
+        // Main-only owners.
+        let main_only = "Only the main window can use this subscription owner.";
+        for o in [
+            SubscriptionOwner::DashboardView,
+            SubscriptionOwner::Positions,
+            SubscriptionOwner::QuotePanel,
+            SubscriptionOwner::Watchlist,
+        ] {
+            assert!(check_ui_owner(&o, "main").is_ok());
+            refuse(&o, "chart-1", main_only);
+            refuse(&o, "kite-login", main_only);
+        }
+    }
+
+    #[test]
+    fn chart_and_watchlist_types_are_camel_case() {
+        let bars = ChartBars {
+            candles: vec![Candle { t: 1, o_paise: 2, h_paise: 3, l_paise: 1, c_paise: 2, v: 5, oi: None }],
+            from_ms: 10,
+            to_ms: 20,
+            requests: 1,
+        };
+        let v = serde_json::to_value(&bars).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "candles": [{ "t": 1, "oPaise": 2, "hPaise": 3, "lPaise": 1, "cPaise": 2, "v": 5 }],
+                "fromMs": 10, "toMs": 20, "requests": 1
+            })
+        );
+        let w = ChartWindowView {
+            label: "chart-1".into(),
+            symbol: "NIFTY".into(),
+            exchange: "NSE_INDEX".into(),
+            interval: "5m".into(),
+            reused: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&w).unwrap(),
+            serde_json::json!({ "label": "chart-1", "symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "5m", "reused": false })
+        );
+        let list = WatchlistView {
+            id: 1,
+            name: "Default".into(),
+            position: 0,
+            items: vec![WatchlistItemView {
+                id: 3,
+                symbol: "NIFTY".into(),
+                exchange: "NSE_INDEX".into(),
+                position: 0,
+                resolved: false,
+                instrument: None,
+            }],
+        };
+        let v = serde_json::to_value(&list).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({ "id": 1, "name": "Default", "position": 0, "items": [
+                { "id": 3, "symbol": "NIFTY", "exchange": "NSE_INDEX", "position": 0, "resolved": false }
+            ] })
+        );
+        let s = WatchlistSummary { id: 1, name: "Default".into(), position: 0, item_count: 2 };
+        assert_eq!(serde_json::to_value(&s).unwrap()["itemCount"], 2);
+        assert!(CHART_INTERVALS.contains(&DEFAULT_CHART_INTERVAL));
+    }
+
+    #[test]
+    fn chart_interval_codes() {
+        assert_eq!(CHART_INTERVALS.len(), 16);
+        for code in CHART_INTERVALS {
+            assert!(is_chart_interval_code(code), "{code}");
+        }
+        for ok in ["45m", "2h", "3MO", "7m", "999m", "99h", "2d", "2w", "12MO", "1MO", "1d", "1w"] {
+            assert!(is_chart_interval_code(ok), "{ok}");
+        }
+        for bad in [
+            "30s", "100T", "0m", "1000m", "1mo", "1M", "M", "D", "W", "", "m", "05m", "100h", "100MO", "1s", "1T",
+            "day", "1 m", "-1m", "1y",
+        ] {
+            assert!(!is_chart_interval_code(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tick_view_window_fields_are_optional() {
+        let mut t = TickView {
+            symbol: "NIFTY".into(),
+            exchange: "NSE_INDEX".into(),
+            token: 256265,
+            mode: MdMode::Quote,
+            ltp_paise: 100,
+            last_quantity: None,
+            average_price_paise: None,
+            volume: None,
+            buy_quantity: None,
+            sell_quantity: None,
+            open_paise: None,
+            high_paise: None,
+            low_paise: None,
+            close_paise: None,
+            change_paise: None,
+            change_pct: None,
+            last_trade_time_ms: None,
+            oi: None,
+            oi_day_high: None,
+            oi_day_low: None,
+            exchange_time_ms: None,
+            depth: None,
+            received_at_ms: 1,
+            stale: false,
+            window_high_paise: None,
+            window_low_paise: None,
+        };
+        let v = serde_json::to_value(&t).unwrap();
+        assert!(v.get("windowHighPaise").is_none() && v.get("windowLowPaise").is_none());
+        assert_eq!(v["ltpPaise"], 100);
+        assert_eq!(v["receivedAtMs"], 1);
+        t.window_high_paise = Some(120);
+        t.window_low_paise = Some(90);
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v["windowHighPaise"], 120);
+        assert_eq!(v["windowLowPaise"], 90);
+        let back: TickView = serde_json::from_value(v).unwrap();
+        assert_eq!(back, t);
     }
 
     #[test]

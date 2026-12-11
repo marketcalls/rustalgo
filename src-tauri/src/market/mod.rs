@@ -12,6 +12,7 @@
 //! `SessionEnded`, and re-resolves tokens on `InstrumentsLoaded` (lossless
 //! inbox with `events::filters::market`).
 
+pub mod history;
 pub mod latest;
 pub mod subscriptions;
 pub mod ui_ticks;
@@ -20,7 +21,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::clock::{parse_ist_datetime, SharedClock};
+use crate::clock::{format_ist_datetime, parse_ist_datetime, SharedClock};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::events::{AppEvent, EventBus};
@@ -32,7 +33,7 @@ use crate::kite::ticker::{self, FeedStatus, TickerCommand, TickerDeps, TickerHan
 use crate::kite::{KiteAuth, KiteClient, KiteError};
 use crate::symbols::InstrumentRecord;
 use crate::types::{
-    Candle, HistoryInterval, InstrumentRef, LtpView, MdMode, MdStatus, QuoteView, SubscriptionOwner,
+    Candle, ChartBars, HistoryInterval, InstrumentRef, LtpView, MdMode, MdStatus, QuoteView, SubscriptionOwner,
     SubscriptionView, TickView,
 };
 
@@ -71,6 +72,16 @@ pub struct MarketDataHandle {
 fn is_currency_token(token: u32) -> bool {
     let seg = (token & 0xff) as u8;
     seg == segments::NSE_CD || seg == segments::BSE_CD
+}
+
+/// True when `owner` belongs to the window `label` (charts spec 4.2): its own
+/// `ChartView` panes, plus the `Watchlist` owner for the main window.
+pub fn is_window_owner(owner: &SubscriptionOwner, label: &str) -> bool {
+    match owner {
+        SubscriptionOwner::ChartView(cv) => cv.window == label,
+        SubscriptionOwner::Watchlist => label == "main",
+        _ => false,
+    }
 }
 
 impl MarketDataHandle {
@@ -196,15 +207,22 @@ impl MarketDataHandle {
     }
 
     /// Synchronous subscribe used by commands, books and the paper engine.
-    /// `Positions` and `PaperOrder` owners skip instruments that cannot be
-    /// resolved; other owners fail on the first one.
+    /// `Positions`, `PaperOrder`, `Watchlist` and `ChartView` owners skip
+    /// instruments that cannot be resolved (one expired watchlist row must not
+    /// fail the whole list); other owners fail on the first one.
     pub fn subscribe_now(
         &self,
         items: Vec<InstrumentRef>,
         mode: MdMode,
         owner: SubscriptionOwner,
     ) -> AppResult<Vec<SubscriptionView>> {
-        let lenient = matches!(owner, SubscriptionOwner::Positions | SubscriptionOwner::PaperOrder(_));
+        let lenient = matches!(
+            owner,
+            SubscriptionOwner::Positions
+                | SubscriptionOwner::PaperOrder(_)
+                | SubscriptionOwner::Watchlist
+                | SubscriptionOwner::ChartView(_)
+        );
         let mut recs: Vec<InstrumentRecord> = Vec::with_capacity(items.len());
         for item in &items {
             match self.inner.deps.instruments.resolve(item) {
@@ -272,6 +290,17 @@ impl MarketDataHandle {
     /// Removes `owner` from every token, synchronously.
     pub fn release_owner_now(&self, owner: &SubscriptionOwner) {
         let changes = self.inner.subs.lock().remove_owner(owner);
+        self.apply_changes(changes);
+    }
+
+    /// Removes the owners of one window from every token: its `ChartView`
+    /// panes, plus `Watchlist` when `label` is `main` (a chart window closed,
+    /// or a webview reloaded and left owners behind).
+    pub fn release_window_owners(&self, label: &str) {
+        let changes = self.inner.subs.lock().remove_owners_where(|o| is_window_owner(o, label));
+        if !changes.is_empty() {
+            tracing::debug!(window = label, changes = changes.len(), "released the subscription owners of a window");
+        }
         self.apply_changes(changes);
     }
 
@@ -390,6 +419,63 @@ impl MarketDataHandle {
             .await
             .map_err(|e| self.kite_error(&auth, e))?;
         Ok(data.to_candles())
+    }
+
+    /// Chart history over `[from_ms, to_ms]` (UTC epoch ms), split into
+    /// Kite-sized requests made one after another under the history limiter
+    /// (charts spec 4.2). No partial result: the first failure is returned.
+    pub async fn chart_bars(
+        &self,
+        instrument: InstrumentRef,
+        interval: HistoryInterval,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> AppResult<ChartBars> {
+        let d = &self.inner.deps;
+        let to_ms = match history::clamp_range(from_ms, to_ms, d.clock.now_utc_ms()) {
+            Ok(to) => to,
+            Err(empty) => return Ok(empty),
+        };
+        let chunks = history::plan_chunks(interval, from_ms, to_ms)?;
+        let rec = d.instruments.resolve(&instrument)?;
+        let auth = d.session.auth()?;
+        let token = rec.token;
+        let result = history::fetch_chunks(&chunks, |from, to| {
+            let kite = d.kite.clone();
+            let auth = auth.clone();
+            async move {
+                kite.historical(&auth, token, interval, &format_ist_datetime(from), &format_ist_datetime(to))
+                    .await
+                    .map(|data| data.to_candles())
+            }
+        })
+        .await;
+        match result {
+            Ok((candles, requests)) => {
+                tracing::debug!(
+                    symbol = %rec.symbol,
+                    exchange = %rec.exchange,
+                    interval = interval.kite_word(),
+                    chunks = chunks.len(),
+                    candles = candles.len(),
+                    "chart history loaded"
+                );
+                Ok(ChartBars { candles, from_ms, to_ms, requests })
+            }
+            Err(e) => {
+                if e.is_session_dead() {
+                    d.session.report_token_rejected(auth.generation);
+                }
+                tracing::debug!(
+                    symbol = %rec.symbol,
+                    exchange = %rec.exchange,
+                    interval = interval.kite_word(),
+                    error_type = e.error_type(),
+                    "chart history failed"
+                );
+                Err(history::map_history_error(e))
+            }
+        }
     }
 
     pub fn deps(&self) -> &MarketDeps {

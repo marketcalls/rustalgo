@@ -1,5 +1,7 @@
 # RustAlgo 1.0.1: Charts and Watchlist interfaces
 
+> Amendment A: chart data follows the OpenAlgo /trading pipeline (CandleBuilder, withBarCache, withTimeframes, event-triggered repair). See docs/charts-spec.md section 3.0.
+
 The new and changed commands, events, types and subscription owners for release 1.0.1, in one place. `docs/charts-spec.md` is authoritative; this file only lists the new and changed pieces. Phase 1 interfaces (`docs/phase1-interfaces.md`) are unchanged except where noted here.
 
 Conventions: Rust arguments are snake_case and JavaScript arguments camelCase; returns are camelCase; absent optional fields are omitted; errors are `AppError { kind, message, detail? }`. Money is integer paise across IPC. The `window` and `app` parameters are injected by Tauri and are not JavaScript arguments.
@@ -46,8 +48,10 @@ No new event names. Changes:
 ## 3. Types
 
 ```ts
-type ChartIntervalCode = "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d" | "1w" | "1MO";
-// Rust: types::CHART_INTERVALS, same order; DEFAULT_CHART_INTERVAL = "5m"
+// Amendment A: chart windows carry any interval the charts can build.
+type ChartIntervalCode = string; // the widget list: "1m" "2m" "3m" "4m" "5m" "10m" "15m" "30m" "45m" "1h" "2h" "3h" "4h" "1d" "1w" "1MO", or a derived code
+type NativeIntervalCode = "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d"; // served by get_chart_bars through the Kite interval
+// Rust: types::CHART_INTERVALS (the widget list, same order), types::is_chart_interval_code; DEFAULT_CHART_INTERVAL = "5m"
 
 interface ChartViewOwner { window: string; pane: string }           // window "main" or "chart-<n>"; pane 1..64 chars, "single" in a pop-out
 

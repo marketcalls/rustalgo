@@ -1,6 +1,6 @@
 [package]
 name = "rustalgo"
-version = "1.0.0"
+version = "1.0.1"
 description = "RustAlgo: single-user desktop trading app for Zerodha Kite Connect"
 authors = ["RustAlgo"]
 edition = "2021"

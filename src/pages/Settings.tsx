@@ -12,6 +12,7 @@ import { PaperAccountCard } from "@/components/books/FundsPanel";
 import { Chip, type ChipTone } from "@/components/common/Chip";
 import { Num } from "@/components/common/Num";
 import { ConfirmDialog, SummaryList } from "@/components/orders/ConfirmDialog";
+import { ThirdPartyLicenses } from "@/components/settings/ThirdPartyLicenses";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -491,6 +492,9 @@ export function SettingsPage() {
         </div>
         <PaperCard />
       </div>
+      <Section title="Third-party licenses">
+        <ThirdPartyLicenses />
+      </Section>
     </PageFrame>
   );
 }

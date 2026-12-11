@@ -4,9 +4,11 @@
 //!
 //! Ownership: `session`, `instruments`, `books`, `orders` belong to AGENT KITE;
 //! `market`, `mode`, `paper`, `journal` belong to AGENT STREAM; this file
-//! (`get_app_snapshot`) is shared foundation.
+//! (`get_app_snapshot`) is shared foundation. Release 1.0.1 adds `charts`
+//! (pop-out chart windows) and `watchlists`.
 
 pub mod books;
+pub mod charts;
 pub mod instruments;
 pub mod journal;
 pub mod market;
@@ -14,6 +16,7 @@ pub mod mode;
 pub mod orders;
 pub mod paper;
 pub mod session;
+pub mod watchlists;
 
 use tauri::State;
 

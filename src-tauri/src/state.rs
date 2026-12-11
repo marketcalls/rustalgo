@@ -8,6 +8,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::books::BooksHandle;
+use crate::chart_windows::ChartWindows;
 use crate::clock::SharedClock;
 use crate::db::journal::Journal;
 use crate::db::Db;
@@ -38,6 +39,8 @@ pub struct AppState {
     pub books: BooksHandle,
     pub orders: OrderRouter,
     pub paper: PaperHandle,
+    /// Registry of the open pop-out chart windows (charts spec 4.5).
+    pub chart_windows: ChartWindows,
 }
 
 /// The current trading mode. In memory only; LIVE on every launch; journaled

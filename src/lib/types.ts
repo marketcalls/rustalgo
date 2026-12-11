@@ -154,10 +154,22 @@ export interface SymbolRow {
 
 export type MdMode = "ltp" | "quote" | "full";
 
+/** Owner of one chart pane's subscription: window "main" or "chart-<n>", pane id 1 to 64 characters ("single" in a pop-out). */
+export interface ChartViewOwner {
+  window: string;
+  pane: string;
+}
+
 /** Subscription owner. paperOrder is internal to Rust; the UI may not use it. */
-export type SubscriptionOwner = "dashboardView" | "positions" | "quotePanel" | { paperOrder: string };
+export type SubscriptionOwner =
+  | "dashboardView"
+  | "positions"
+  | "quotePanel"
+  | { paperOrder: string }
+  | "watchlist"
+  | { chartView: ChartViewOwner };
 /** Owners the UI may pass to md_subscribe and md_unsubscribe. */
-export type UiSubscriptionOwner = "dashboardView" | "positions" | "quotePanel";
+export type UiSubscriptionOwner = "dashboardView" | "positions" | "quotePanel" | "watchlist" | { chartView: ChartViewOwner };
 
 export interface SubscriptionView {
   symbol: string;
@@ -217,6 +229,10 @@ export interface TickView {
   receivedAtMs: EpochMs;
   /** Last price older than 10 s. */
   stale: boolean;
+  /** Highest LTP since the previous md:ticks batch (1.0.1). */
+  windowHighPaise?: Paise;
+  /** Lowest LTP since the previous md:ticks batch (1.0.1). */
+  windowLowPaise?: Paise;
 }
 
 export interface QuoteView {
@@ -278,6 +294,74 @@ export interface HistoryArgs {
   interval: HistoryInterval;
   from: string;
   to: string;
+}
+
+// ---------------------------------------------------------------------------
+// Charts and watchlists (1.0.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * A chart interval code: one of the widget list (Rust CHART_INTERVALS, same
+ * order: 1m 2m 3m 4m 5m 10m 15m 30m 45m 1h 2h 3h 4h 1d 1w 1MO) or another
+ * well-formed derived code (Rust is_chart_interval_code).
+ */
+export type ChartIntervalCode = string;
+
+/** Interval codes Kite serves natively (get_chart_bars takes the matching HistoryInterval). */
+export type NativeIntervalCode = "1m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "1d";
+
+/** Arguments of get_chart_bars. interval is a Kite word; fromMs and toMs are UTC epoch ms. */
+export interface ChartBarsArgs {
+  symbol: string;
+  exchange: string;
+  interval: HistoryInterval;
+  fromMs: EpochMs;
+  toMs: EpochMs;
+}
+
+export interface ChartBars {
+  /** Sorted by t, unique t, paise. */
+  candles: Candle[];
+  /** Effective range after clamping. */
+  fromMs: EpochMs;
+  toMs: EpochMs;
+  /** Kite requests made (0 when the range was empty or in the future). */
+  requests: number;
+}
+
+export interface ChartWindowView {
+  /** "chart-1" to "chart-8". */
+  label: string;
+  symbol: string;
+  exchange: string;
+  interval: ChartIntervalCode;
+  /** True when an open window was focused instead of opening a new one. */
+  reused: boolean;
+}
+
+export interface WatchlistSummary {
+  id: number;
+  name: string;
+  position: number;
+  itemCount: number;
+}
+
+export interface WatchlistItemView {
+  id: number;
+  symbol: string;
+  exchange: string;
+  position: number;
+  /** False when not in the current master contract (expired, or index not loaded). */
+  resolved: boolean;
+  /** Present when resolved. */
+  instrument?: SymbolRow;
+}
+
+export interface WatchlistView {
+  id: number;
+  name: string;
+  position: number;
+  items: WatchlistItemView[];
 }
 
 // ---------------------------------------------------------------------------

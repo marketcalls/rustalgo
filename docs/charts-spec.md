@@ -1,5 +1,7 @@
 # RustAlgo 1.0.1: Charts and Watchlist build specification
 
+> **Amendment A (applies over everything below):** chart data follows the OpenAlgo /trading design built from openalgo-charts parts: `CandleBuilder` for live candles, `withBarCache`, `withTimeframes` for every derived interval, and event-triggered history repair (`refreshOnBarClose`, `refreshOnGap`, `onResync`) with `pollIntervalMs: 0`. See section 3.0.
+
 Status: authoritative build contract for release 1.0.1. Date: 2026-12-11.
 App folder: the repository root (paths are relative to it).
 Companions: `docs/charts-interfaces.md` (the new commands, events, types and owners in one place), `docs/phase1-spec.md` and `docs/phase1-interfaces.md` (architecture and conventions, still in force).
@@ -66,7 +68,9 @@ Exact imports (FRONTEND). All chart code lives under `src/charts/` and `src/comp
 | `src/components/charts/ChartDesk.tsx` | `import { createChartGrid, createIndexedDbWidgetStorage, type ChartGrid, type ChartGridOptions } from "openalgo-charts/widget";` | the main grid |
 | `src/components/charts/ChartWindowRoot.tsx` | `import { createWidget, createIndexedDbWidgetStorage, type Widget, type WidgetOptions } from "openalgo-charts/widget";` | the pop-out chart |
 
-Not imported, ever: `openalgo-charts/trade`, `openalgo-charts/profile`, `openalgo-charts/webgl`, `openalgo-charts/workspace`, `OpenAlgoDataFeed`, `OpenAlgoLiveDataFeed`, `OpenAlgoWsFeed`, `withBarCache`, `FakeDataFeed`. The widget entry imports the base engine and the draw tier itself.
+Not imported, ever: `openalgo-charts/trade`, `openalgo-charts/profile`, `openalgo-charts/webgl`, `openalgo-charts/workspace`, `OpenAlgoDataFeed`, `OpenAlgoLiveDataFeed`, `OpenAlgoWsFeed`, `FakeDataFeed`. The widget entry imports the base engine and the draw tier itself.
+
+Amendment A (section 3.0): `src/charts/pipeline.ts` imports `CandleBuilder`, `withBarCache`, `withTimeframes`, `planTimeframe`, `timeframeBucketAt`, `aggregateTimeframeBars` and the types `CandleBuilderOptions`, `TimeframeFeed`, `TimeframeMarket`, `TimeframeSource`, `TimeframePlan` from `"openalgo-charts"`.
 
 `src/charts/setup.ts` runs once per window (module side effects plus an exported `ensureChartSetup()` that is idempotent: it checks `isKnownInterval` results and a module flag before registering).
 
@@ -79,10 +83,10 @@ Shared widget options (one function `baseWidgetOptions(theme)` in `src/charts/op
 | `timezone` | `"Asia/Kolkata"` | IST everywhere; the library default, set explicitly |
 | `theme` | `appChartTheme(appTheme)` (section 2.5) | follows the app |
 | `interval` | `"5m"` (grid seed and pop-out default) | |
-| `intervals` | `["1m","3m","5m","10m","15m","30m","1h","1d","1w","1MO"]` | exactly the interval registry of section 3.3 |
-| `canSelectInterval` | `(code) => CHART_INTERVAL_CODES.includes(code)` | the custom-interval dialog may only offer codes our feed serves |
+| `intervals` | `["1m","2m","3m","4m","5m","10m","15m","30m","45m","1h","2h","3h","4h","1d","1w","1MO"]` | the native Kite intervals plus derived ones built by `withTimeframes` (section 3.0) |
+| `canSelectInterval` | `(code) => canServeInterval(code, activeExchange)` | the custom-interval dialog may offer any code `planTimeframe` can build from a native Kite source; seconds and tick intervals are refused (Kite has no second data) |
 | `lookbackBars` | `500` | bars per initial load (the feed widens the window by trading sessions, section 3.4) |
-| `loading` | `{ timeoutMs: 60_000, pollIntervalMs: 0, maxBars: 50_000 }` | `pollIntervalMs: 0` disables the library's polling; `refreshOnBarClose`, `refreshOnGap` and `refreshWindowBars` are left out (off). 60 s because a load waits for the 3 per second Kite limiter behind other charts |
+| `loading` | `{ timeoutMs: 60_000, pollIntervalMs: 0, maxBars: 50_000, refreshOnBarClose: true, refreshOnGap: true, refreshWindowBars: 3 }` | the OpenAlgo /trading repair model (section 3.0): event-triggered tail refreshes after each bar close and after a skipped bucket; `pollIntervalMs: 0` keeps clock polling off. 60 s timeout because a load can wait for the 3 per second Kite limiter behind other charts |
 | `sessionCalendar` | `({ exchange }) => calendarFor(exchange)` | market status, ranges in sessions, shading (section 3.7) |
 | `sessionShading` | `true` | default; shades pre-open on NSE and BSE |
 | `drawingScope` | `"instrument"` | each symbol keeps its own drawings, the trader's expectation; also what the grid does |
@@ -137,9 +141,10 @@ After `await widget.ready` the pop-out compares the restored symbol, exchange an
 - The Charts page header and the pop-out header end with the muted text `Charts: openalgo-charts (Apache-2.0)`.
 - `THIRD-PARTY-NOTICES.md` at the repository root (FRONTEND creates it). Content, in this order:
   1. A one-paragraph intro: RustAlgo is MIT licensed; it bundles the following third-party software under their own licenses.
-  2. `## openalgo-charts 2.7.5`: license Apache-2.0, source `https://github.com/marketcalls/openalgo-charts`, then the full text of `node_modules/openalgo-charts/NOTICE` verbatim inside a fenced block (it begins `OpenAlgo Charts` / `Copyright 2026 OpenAlgo`), then a line saying the full Apache License 2.0 text is at `https://www.apache.org/licenses/LICENSE-2.0` and ships in `node_modules/openalgo-charts/LICENSE`.
+  2. `## openalgo-charts 2.7.5`: license Apache-2.0, source `https://github.com/marketcalls/openalgo-charts`, then the full text of `node_modules/openalgo-charts/NOTICE` verbatim inside a fenced block (it begins `OpenAlgo Charts` / `Copyright 2026 OpenAlgo`), then a line saying the full Apache License 2.0 text is at `https://www.apache.org/licenses/LICENSE-2.0` and that the app carries it under Settings, Third-party licenses.
   3. `## lightweight-charts 5.4.0`: license Apache-2.0, copyright TradingView, Inc., source `https://github.com/tradingview/lightweight-charts`, used by the Dashboard history chart. (The package ships no NOTICE file; state that.)
   4. Plain text only, no dashes other than hyphens.
+- Reported deviation (review fix): the installers must carry the license texts too (Apache-2.0 sections 4(a) and 4(d)), and `node_modules` ships in none of them. The Settings page therefore ends with a "Third-party licenses" section (`src/components/settings/ThirdPartyLicenses.tsx`) that renders `THIRD-PARTY-NOTICES.md`, `node_modules/openalgo-charts/NOTICE`, `node_modules/openalgo-charts/LICENSE` and `node_modules/lightweight-charts/LICENSE`, inlined at build time through Vite `?raw` imports. The attribution text in the Charts header opens Settings.
 
 ### 2.5 Theme
 
@@ -162,16 +167,56 @@ What the library needs, checked against the 2.7.5 bundles:
 New CSP (one change, `blob:` added to `img-src`):
 
 ```
-default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'
+default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'
 ```
+
+Reported deviation (review fix): `object-src 'none'`, `base-uri 'self'` and `form-action 'none'` are added. `base-uri` and `form-action` do not fall back to `default-src`, so without them an injected `<base href>` or `<form action>` could point the page elsewhere. The widget needs neither.
+
+Reported deviation (review fix): command permissions. `src-tauri/build.rs` declares an app manifest listing every registered command (`src-tauri/src/command_names.rs`, equal to `generate_handler!`), so a window may call a command only when one of its capabilities allows it. `main-window` allows every command; `chart-windows` allows only what a view-only pop-out uses (section 4.5). A pop-out calling `place_order`, `set_mode`, `save_broker_config`, `logout` or a watchlist change is refused by Tauri's ACL. `src-tauri/tests/capabilities.rs` checks both lists. Manual check: in a pop-out's devtools, `window.__TAURI_INTERNALS__.invoke("place_order", {})` rejects with a "not allowed" error.
 
 `tauri.conf.json` also changes `app.security.capabilities` to `["main-window", "chart-windows"]` (section 4.5). Nothing else in `tauri.conf.json` changes (no version change, no new window entries: pop-outs are created at runtime).
 
 ## 3. The data feed
 
+### 3.0 Data pipeline (Amendment A: the same design as OpenAlgo /trading)
+
+The user asked for chart data to work the way the OpenAlgo /trading terminal works. That terminal is built from openalgo-charts parts (all Apache-2.0, all in the 2.7.5 package), so RustAlgo uses the same parts. OpenAlgo's own code is AGPL and is not copied; only the library is used. Where this section disagrees with any other part of this spec, this section wins. It replaces the custom history cache (old 3.5), our own weekly and monthly aggregation (old 3.6), our own tick aggregator (old 3.9) and the manual reconnect reload (old 3.10).
+
+The stack for each chart (every grid pane and every pop-out), outermost first:
+
+1. The widget's `DataLoadingController`, configured through the widget `loading` option: `{ timeoutMs: 60_000, pollIntervalMs: 0, maxBars: 50_000, refreshOnBarClose: true, refreshOnGap: true, refreshWindowBars: 3 }`.
+2. `withTimeframes(cached, { market, now })` returns a `TimeframeFeed`. It serves native intervals as they are and builds every other interval from whole native candles: exchange-session buckets for intraday, calendar buckets for a day and longer. It never upsamples. `feed.destroy()` is called when the pane or window that owns it closes.
+3. `withBarCache(raw, { ttlMs: 600_000 })`: the warm-load cache of closed bars (10 minutes, the value OpenAlgo uses). Share one cache per window if the 2.7.5 API allows it; otherwise one per pane.
+4. `RustAlgoFeed` (section 3.1), the raw feed. It only ever receives native Kite interval codes: `getBars` and `getBarsPage` through `get_chart_bars` (backend chunking, 3.4), `subscribeBars` from `md:ticks` through the library's `CandleBuilder` (3.9), and `searchSymbols`.
+
+Native sources. `market(request)` returns one cached `TimeframeMarket` per exchange with `key: "kite-<exchange>-v1"`, `calendar: calendarFor(exchange)` (3.7; exchanges without a calendar use a 09:15 to 15:30 IST weekday calendar) and these `sources`:
+
+| Source code | Kite interval | `bounds(time)` |
+| --- | --- | --- |
+| `1m` | `minute` | 60 s buckets anchored at the exchange session open (09:15 IST, or 09:00 IST for MCX, MCX_INDEX, CDS and BCD) |
+| `3m` | `3minute` | 180 s buckets from the session open |
+| `5m` | `5minute` | 300 s buckets from the session open |
+| `10m` | `10minute` | 600 s buckets from the session open |
+| `15m` | `15minute` | 900 s buckets from the session open |
+| `30m` | `30minute` | 1800 s buckets from the session open |
+| `1h` | `60minute` | 3600 s buckets from the session open (NSE 09:15 to 10:15, the last one 15:15 to 15:30) |
+| `1d` | `day` | the IST calendar day |
+
+Each source's `maxSpanSeconds` is the widest range one `get_chart_bars` call accepts for that Kite interval (`KITE_MAX_DAYS[interval] * 10` days, section 3.4). Derived intervals offered in the widget list: `2m` and `4m` (from `1m`), `45m` (from `15m`), `2h`, `3h` and `4h` (from `1h`), `1w` and `1MO` (from `1d`). The custom-interval dialog may add any other code that `planTimeframe` resolves against these sources (`canServeInterval` in `pipeline.ts`).
+
+Live updates. The raw feed streams native intervals only. For a derived interval, `withTimeframes` subscribes to its source interval and folds the live source candle into the forming derived bucket (it replaces the source candle's contribution, volume included). A 45m chart therefore streams through the 15m source and a 2h chart through the 1h source, all from the same ticks.
+
+History repair, event-driven, as OpenAlgo /trading does it:
+
+- `refreshOnBarClose`: a pushed bar that opens a new bucket means the bar before it just closed. One tail refresh of the last `refreshWindowBars` bars runs 2.5 s later (library default delay and retries), so every closed bar is replaced by Kite's authoritative OHLCV and volume.
+- `refreshOnGap`: a pushed bar that skips whole buckets (socket drop, sleeping machine) triggers one immediate tail refresh reaching back to the last streamed bar.
+- `onResync`: when `md:status` returns to `live` after `backoff` or `connecting`, the raw feed calls `opts.onResync()` once for every live subscription; the controller refreshes the gap and re-seeds the stream.
+- No clock polling: `pollIntervalMs` stays 0. OpenAlgo adds a 30 s tail poll only because its depth stream carries no traded volume. Kite quote and full ticks carry the cumulative day volume, so RustAlgo does not need it, and the project rule forbids it.
+- These are event-triggered one-shot requests, the same category as Phase 1's single 2 s order follow-up, and they are allowed under section 0. At most one tail request per chart per bar close: sixteen 1m charts make about sixteen small requests a minute, far below Kite's 3 per second, all through the backend limiter.
+
 ### 3.1 The class
 
-`src/charts/feed.ts` exports `class RustAlgoFeed implements DataFeed` and `function paneFeed(window: string, pane: string): RustAlgoFeed` (memoised per `window + "/" + pane`). Each facade carries its subscription owner `{ chartView: { window, pane } }` and shares two per-window singletons: the history cache (`src/charts/historyCache.ts`) and the live bar hub (`src/charts/liveHub.ts`).
+`src/charts/feed.ts` exports `class RustAlgoFeed implements DataFeed` (the raw feed of section 3.0) and `function paneFeed(window: string, pane: string): TimeframeFeed` (memoised per `window + "/" + pane`), which builds the section 3.0 stack around one `RustAlgoFeed`. Each raw facade carries its subscription owner `{ chartView: { window, pane } }` and shares the per-window live hub (`src/charts/liveHub.ts`), which fans `md:ticks` out to the `CandleBuilder` of every live subscription.
 
 The installed declaration (`node_modules/openalgo-charts/dist/index.d.ts`, 2.7.5) that the class implements:
 
@@ -258,24 +303,11 @@ When the instrument index is not ready, the IPC call rejects with `instrumentsNo
 
 ### 3.3 Interval registry
 
-Codes we offer (TypeScript `ChartIntervalCode`, Rust `CHART_INTERVALS`, identical order):
-
-| Code | Label in the widget | Kite interval (`HistoryInterval`) | How bars are made | Live bucket |
-| --- | --- | --- | --- | --- |
-| `1m` | 1m | `minute` | Kite candles | 60 s from the session open |
-| `3m` | 3m | `3minute` | Kite candles | 180 s from the session open |
-| `5m` | 5m | `5minute` | Kite candles | 300 s from the session open |
-| `10m` | 10m | `10minute` | Kite candles | 600 s from the session open |
-| `15m` | 15m | `15minute` | Kite candles | 900 s from the session open |
-| `30m` | 30m | `30minute` | Kite candles | 1800 s from the session open |
-| `1h` | 1h | `60minute` | Kite candles | 3600 s from the session open |
-| `1d` | 1d | `day` | Kite candles (stamped 00:00 IST) | the IST calendar day |
-| `1w` | 1w | `day` | aggregated from day candles | Monday 00:00 IST to the next Monday |
-| `1MO` | 1MO | `day` | aggregated from day candles | the 1st of the month 00:00 IST to the next 1st |
+Native codes (served by the raw feed; TypeScript `NativeIntervalCode`; the backend `get_chart_bars` takes the matching Kite interval): `1m` (`minute`), `3m` (`3minute`), `5m` (`5minute`), `10m` (`10minute`), `15m` (`15minute`), `30m` (`30minute`), `1h` (`60minute`), `1d` (`day`, Kite candles stamped 00:00 IST). Derived codes are listed in section 3.0 and are built by `withTimeframes`, never by our code.
 
 Session open (all intraday alignment, history requests and live buckets): `MCX` and `MCX_INDEX` 09:00 IST; `NSE`, `BSE`, `NFO`, `BFO`, `NSE_INDEX`, `BSE_INDEX` 09:15 IST; `CDS`, `BCD` 09:00 IST; anything else 09:15 IST. `src/lib/candles.ts` already has `sessionOpenOffsetMs` and `bucketStart`; extend `sessionOpenOffsetMs` with the `CDS`/`BCD` case and keep its tests green.
 
-Registration in `src/charts/setup.ts` (the built-in grammar is case-insensitive and a bare `M` means minute, so the monthly code must be registered; daily and weekly are registered so their engine buckets start at IST midnight and on Mondays instead of at the epoch):
+Registration in `src/charts/setup.ts` (the built-in grammar is case-insensitive and a bare `M` means minute, so the monthly code must be registered; daily and weekly are registered so their engine buckets start at IST midnight and on Mondays instead of at the epoch). Check these descriptors against what `withTimeframes` and `planTimeframe` expect in 2.7.5 and adjust them if the library needs a different form:
 
 ```ts
 registerInterval({ code: "1d", bucketing: { mode: "interval", seconds: 86_400, anchorSec: -19_800 } });   // 1970-01-01 00:00 IST
@@ -283,19 +315,17 @@ registerInterval({ code: "1w", bucketing: { mode: "interval", seconds: 604_800, 
 registerInterval({ code: "1MO", bucketing: { mode: "calendar", unit: "month", timezone: "Asia/Kolkata" } });
 ```
 
-`1m` to `1h` use the built-in tokens. The feed is the only source of bars and always delivers complete, correctly aligned bars, so the engine never re-buckets them; the descriptors matter for spacing, ranges and Go to. Unit tests (section 7) assert that `1MO` resolves to a calendar month and `1m` still resolves to 60 seconds.
-
 Mapping helpers in `src/charts/intervals.ts`:
 
 ```ts
-export const CHART_INTERVAL_CODES: readonly ChartIntervalCode[];
-export function kiteIntervalFor(code: ChartIntervalCode): HistoryInterval;
-export function aggregationFor(code: ChartIntervalCode): "none" | "week" | "month";
-export function intervalMinutes(code: ChartIntervalCode): number | null; // null for 1d, 1w, 1MO
-export function isChartIntervalCode(code: string): code is ChartIntervalCode;
+export const NATIVE_INTERVAL_CODES: readonly NativeIntervalCode[];
+export const CHART_INTERVAL_CODES: readonly string[];   // the widget list of section 3.0
+export function kiteIntervalFor(code: NativeIntervalCode): HistoryInterval;
+export function isNativeIntervalCode(code: string): code is NativeIntervalCode;
+export function intervalMinutes(code: NativeIntervalCode): number | null; // null for 1d
 ```
 
-An interval code the widget hands us that is not in the table (for example from an old saved layout) makes `getBars` reject with "This interval is not offered. Pick one of 1m, 3m, 5m, 10m, 15m, 30m, 1h, 1d, 1w, 1MO."
+A code that `planTimeframe` cannot build (for example from an old saved layout, or a seconds interval) makes `getBars` reject with "This interval cannot be built from Kite data. Pick a minute, hour, day, week or month interval."
 
 ### 3.4 History loading and paging
 
@@ -326,37 +356,19 @@ Window sizing (pure function `historyWindow(code, exchange, toMs, bars)` in `src
 1. Validate the code (3.3). `to = min(req.to ?? now, now)` in ms.
 2. `want = historyWindow(code, req.exchange, to, max(req.countBack ?? 0, 500))`; `from = min(req.from * 1000 if given, want.fromMs)`, then clamped by the same rules (the widget's own window is time-based and would ask for 500 minutes on a Sunday; ours is session-based).
 3. Ask the history cache for `[from, to]` (3.5). It answers from memory or calls `getChartBars` for the missing part only.
-4. Build the code's bars (aggregate for `1w` and `1MO`, section 3.6), convert to `Bar`, return them sorted ascending.
+4. Convert to `Bar` and return them sorted ascending. (The raw feed only receives native codes; `withTimeframes` builds weeks, months and every other derived interval.)
 
 `getBarsPage(req)` (scroll back): `before = req.before * 1000` (exclusive); `win = historyWindow(code, exchange, before - 1, req.countBack)`; fetch `[win.fromMs, before - 1000]` through the cache; return `{ bars, nextBefore: win.fromMs / 1000 }` with `hasMore` left undefined (Kite cannot tell us where history starts; the controller stops after its `maxEmptyPages` empty windows per gesture). On a permission error (3.8) it returns `{ bars: [], hasMore: false }`.
 
 The widget's other history requests (preset ranges, Go to a date) go through the same two methods; their `from` is honoured up to the clamp.
 
-### 3.5 History cache (per window, in memory)
+### 3.5 History cache (Amendment A)
 
-`src/charts/historyCache.ts`. One entry per `exchange:symbol:kiteInterval` (day-based codes share the `day` entry). An entry holds base Kite-interval candles in paise sorted by `t`, `fromMs` (start of the contiguous covered range), `coveredToMs` (end of the covered range) and `live` (true while the live hub streams this instrument).
+`withBarCache` (section 3.0) is the history cache. The raw feed keeps no cache of its own, except that identical in-flight `get_chart_bars` calls are shared (one promise). `noCache: true` from the controller's refreshes (bar close, gap, resync, visibility) reaches Kite by design: those are the event-triggered repairs of section 3.0. Our Reload action (5.6) runs a full load with `noCache` on every chart of the window (`src/charts/reload.ts`), so the whole visible window is fetched again; during replay it falls back to `widget.reload()`.
 
-Rules (this is how "history only when the chart asks for bars" is enforced, including against the library's own refreshes):
+### 3.6 Weekly, monthly and other derived intervals (Amendment A)
 
-- A request `[from, to]` is answered from memory when `from >= entry.fromMs` and `to <= entry.coveredToMs + oneBarMs`. While `entry.live` is true, `coveredToMs` follows the clock (live bars cover the tail), so `coveredToMs` is read as `now`.
-- Otherwise only the missing part is fetched: older part `[from, entry.fromMs - 1000]` (scroll back), newer part `[entry.coveredToMs - oneBarMs, to]` (tail after a gap), or the whole range when there is no entry. Results are merged by `t`. For the forming bucket (the newest bar) a merge keeps the larger volume, the union of high and low, and the live close.
-- `noCache: true` does **not** force a Kite request. The library sends `noCache: true` on every controller `refresh()`, including the one it runs when the document becomes visible again (a restored window). With continuous live coverage that refresh is served from memory.
-- `coveredToMs` stops following the clock (it is frozen at that instant) when: the last live subscriber of the instrument leaves; `md:status` leaves `live`; the session state leaves `active`. The next load after that fetches the tail once.
-- Explicit invalidation: `invalidate(key?)` drops an entry or everything. Called on our Reload action (5.6), when a new session becomes active (`session:changed` with `active` and a new `generation`), and on `ui:resync`.
-- In-flight requests for the same entry and range are shared (one promise).
-- At most 48 entries, least recently used first out.
-
-### 3.6 Weekly and monthly aggregation
-
-`src/charts/aggregate.ts`, pure functions on paise candles:
-
-```ts
-export function weekStartIstMs(tMs: number): number;   // Monday 00:00 IST on or before tMs
-export function monthStartIstMs(tMs: number): number;  // 1st 00:00 IST of tMs's IST month
-export function aggregateCandles(day: Candle[], unit: "week" | "month"): Candle[];
-```
-
-Boundaries are computed in IST (`t + 19_800_000` before taking the weekday or the month, then back). A Kite day candle stamped `2026-12-14T00:00:00+0530` (UTC `2026-12-13T18:30:00Z`) belongs to the week of Monday 14 December. Aggregate: `t` = the bucket start (Monday 00:00 IST or the 1st 00:00 IST, even if that day was a holiday), open of the first day, highest high, lowest low, close of the last day, volume summed, `oi` the last day's value that is present.
+Built by `withTimeframes` from the `1d` source (weeks, months) and from the intraday sources (2m, 4m, 45m, 2h, 3h, 4h and dialog codes), with the bucket rules of the library and the calendars of 3.7. RustAlgo has no aggregation code of its own; `src/charts/aggregate.ts` and `src/charts/liveBars.ts` are not written (delete them if they already exist).
 
 ### 3.7 Session calendars
 
@@ -378,44 +390,26 @@ The live hub uses the same calendars to drop ticks that fall outside a regular s
 
 - **Logged out or session not active:** `get_chart_bars` rejects with `notLoggedIn` (or `sessionDead`). `getBars` rejects with "Log in to Kite to load chart history." The widget shows the error with its Retry button; the Charts page shows the session notice (5.6). When a session becomes active with a new generation, every chart calls `widget.reload()` once (an event-triggered load, not a poll).
 - **No historical data permission:** Kite answers HTTP 403 with `error_type: "PermissionException"`; the classifier maps that to `KiteError::Rejected` (not `SessionDead`), and `get_chart_bars` returns an `AppError` with `kind: "kite"`, `message: "Historical data is not enabled for this Kite Connect app."` and `detail` starting with `PermissionException`. The feed then resolves `getBars` with `[]` (not a rejection) so the controller reaches `empty` and still starts the live stream: candles build from ticks. It records a window-level flag that makes the Charts page and the pop-out show: "Historical data is not enabled for this Kite Connect app. Charts build candles from live ticks only. Enable the historical data add-on on the Kite developer console to see history." The flag clears when a later request succeeds.
+- **No permission, repeated requests:** after a PermissionException the raw feed answers every later `getBars` and `getBarsPage` with `[]` without calling `get_chart_bars`, so bar-close and gap refreshes do not send a failing request every minute. The flag is cleared when a new session generation becomes active and by the Reload action.
 - **Instruments not ready:** `instrumentsNotReady`; the feed rejects with the sentence from 3.2.
 - **Unknown instrument** (an expired contract in a restored layout): `notFound`; the feed rejects with "This instrument is not in the master contract. It may have expired. Pick another symbol."
 
-### 3.9 Live bars
+### 3.9 Live bars (Amendment A: the library's CandleBuilder)
 
-`src/charts/liveHub.ts` (one per window) plus the pure aggregator `src/charts/liveBars.ts`.
+`src/charts/liveHub.ts` (one per window) fans the window's `md:ticks` out to live subscriptions. There is no aggregator of our own.
 
-Subscription (inside `subscribeBars(req, onBar, opts)`):
+Inside `RustAlgoFeed.subscribeBars(req, onBar, opts)` (native codes only):
 
-1. Validate the code; resolve `item = { symbol: req.symbol, exchange: req.exchange }`.
-2. Per facade, a reference count per item and a serial promise chain for its IPC calls (the controller subscribes the new stream before it releases the old one, often for the same item). On the first reference: `mdSubscribe([item], "full", { chartView: { window, pane } })`. `full` mode is used because only full packets carry the last trade time and the exchange timestamp, which decide bar rollover; 16 charts of 184-byte packets are negligible. A failed subscribe is reported once on the status line through the widget's error path and the chart stays on history.
-3. Register `onBar` with the hub under `(item, code)`, seeded with `opts.seedFrom`.
-4. Return an `UnsubscribeFn` that unregisters and, on the last reference for that item, calls `mdUnsubscribe([item], owner)`.
+1. Validate the code; `item = { symbol: req.symbol, exchange: req.exchange }`.
+2. Per facade, a reference count per item and a serial promise chain for its IPC calls (the controller subscribes the new stream before it releases the old one, often for the same item). On the first reference: `mdSubscribe([item], "full", { chartView: { window, pane } })`. Full mode carries the last trade time, the exchange timestamp and the cumulative day volume. A failed subscribe is reported once through the widget's error path and the chart stays on history.
+3. Create `new CandleBuilder({ intervalSec, sessionAnchorSec, volumeMode: "day-delta", lateTickPolicy: "dropOlderThanPrevBar" })`. `intervalSec` is the native interval in seconds. `sessionAnchorSec` is the UTC seconds of one session open of the exchange (for example 2020-01-01 09:15 IST for NSE, 09:00 IST for MCX); every native interval divides 24 hours, so one anchor aligns every day. For `1d` pass `bucketStart: (t) => IST midnight of t` instead of relying on the anchor. When `opts.seedFrom` is present call `builder.seed(opts.seedFrom, opts.cumDayVolumeSoFar)`, and seed again after every reconnect as the library's live-data guide says.
+4. For each tick of the item: `time` is `lastTradeTimeMs ?? exchangeTimeMs ?? receivedAtMs` in seconds, `price` is `ltpPaise / 100`, `cumDayVolume` is the tick's cumulative `volume` (left out for indices, which have none), `oi` when present. Ticks with `ltpPaise <= 0` are ignored; for intraday codes ticks outside the regular session (`calendarFor(exchange)`) are ignored. When the tick carries `windowHighPaise` or `windowLowPaise` (section 4.3) that differ from the LTP, feed them first as price-only ticks with the same time and the same `cumDayVolume` (so intrabar extremes between two 150 ms batches widen the bar without adding volume), then the real tick. `const u = builder.onTick(tick); if (u) onBar(u.bar, { provisional: u.provisional })`.
+5. Follow the library's live-data guide for provisional bars and reconcile: when a refresh brings an authoritative bar for the forming bucket, the forming bar takes its open and the union of the extremes, and keeps the live close.
+6. Return an `UnsubscribeFn` that unregisters the builder and, on the last reference for that item, calls `mdUnsubscribe([item], owner)`.
 
-We never call `opts.onResync` (it would make the controller fetch history after every feed reconnect). `opts.cumDayVolumeSoFar` is ignored.
+### 3.10 Feed reconnects (Amendment A)
 
-Ticks: the hub subscribes to the `useTicks` store (fed by the window's single `md:ticks` listener) and, for each changed tick of an instrument it streams, runs the aggregator once per Kite interval in use and notifies every `(item, code)` subscriber. The aggregator also writes into the history cache entry (3.5), so a later `getBars` sees the live bars.
-
-Aggregation rules (pure, paise, tested):
-
-- Ignore ticks with `ltpPaise <= 0`.
-- Tick time `tMs = lastTradeTimeMs ?? exchangeTimeMs ?? receivedAtMs`.
-- Intraday codes: ignore the tick when `calendarFor(exchange)` exists and `sessionAt(tMs / 1000)` is null (outside the regular session). Day-based codes: ignore ticks on Saturday and Sunday (IST).
-- Bucket: intraday `bucketStart(tMs, kiteInterval, exchange)` (existing helper); `1d` IST midnight; `1w` `weekStartIstMs`; `1MO` `monthStartIstMs`.
-- No current bar: if a seed exists and its bucket equals the tick's bucket, continue the seed; otherwise open a new bar at the tick price with `provisional: true` (the builder did not see the bucket's earlier trades).
-- Bucket older than the current bar: ignore (late tick).
-- Same bucket: `high = max(high, ltp, windowHighPaise)`, `low = min(low, ltp, windowLowPaise)`, `close = ltp`, `volume += delta`.
-- Newer bucket: open a new bar with `open = high = low = close = ltp`, `volume = delta`, `provisional: false` (the previous bucket was streamed).
-- `windowHighPaise` and `windowLowPaise` are new optional `TickView` fields (section 4.3): the highest and lowest LTP since the previous `md:ticks` batch, so intrabar extremes between two 150 ms batches are not lost. They are applied only when the tick's bucket equals the current bar's bucket.
-- Volume delta per instrument (computed once per tick, shared by all intervals): the first tick after the instrument starts streaming sets the baseline and adds 0; afterwards `delta = volume - lastVolume` when `volume >= lastVolume`; when `volume < lastVolume` and the IST date changed, `delta = volume`; otherwise 0. Ticks without `volume` (indices) add nothing and the bar's volume stays undefined.
-- `oi` on the bar is the tick's `oi` when present.
-- Delivery: `onBar(toBar(bar), { provisional })`. The controller merges it with `series.update` semantics.
-
-Known limitation: volume between the history fetch and the first live tick of a session is not counted; Reload (5.6) repairs it.
-
-### 3.10 Feed reconnects
-
-When `md:status` returns to `live` after being in `backoff` or `connecting` while charts were streaming, bars during the gap may be missing. We do not fetch automatically. The Charts page and the pop-out show: "The live feed reconnected at HH:MM:SS IST. Bars during the gap may be missing." with a text button "Reload charts" that calls `historyCache.invalidate()` and `widget.reload()` on every chart of that window. The notice clears after the reload or on Dismiss.
+When `md:status` returns to `live` after `backoff` or `connecting` while charts were streaming, the raw feed calls `opts.onResync()` once per live subscription (section 3.0), and `refreshOnGap` repairs skipped buckets. The repair is automatic. The notices strip shows "The live feed reconnected at HH:MM:SS IST. Recent bars were refreshed from history." with Dismiss.
 
 ## 4. Backend contract (BACKEND)
 
@@ -424,8 +418,12 @@ Conventions as Phase 1: commands are thin and call handles in `AppState`; argume
 ### 4.1 Types (`src-tauri/src/types.rs`, mirrored by FRONTEND in `src/lib/types.ts`)
 
 ```rust
-/// Chart interval codes the chart windows may carry (the frontend registry, section 3.3).
-pub const CHART_INTERVALS: [&str; 10] = ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "1d", "1w", "1MO"];
+/// Interval codes offered in the widget list (Amendment A, section 3.0). Chart windows may carry these
+/// and any other well-formed derived code (`is_chart_interval_code`).
+pub const CHART_INTERVALS: [&str; 16] = ["1m", "2m", "3m", "4m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "1d", "1w", "1MO"];
+/// True for a code in CHART_INTERVALS or matching `^[1-9][0-9]{0,2}m$`, `^[1-9][0-9]?h$`, `^[1-9][0-9]?d$`,
+/// `^[1-9][0-9]?w$` or `^[1-9][0-9]?MO$` (what the custom-interval dialog can produce). Seconds and tick codes are refused.
+pub fn is_chart_interval_code(code: &str) -> bool;
 pub const DEFAULT_CHART_INTERVAL: &str = "5m";
 
 /// Owner of one chart pane's subscription. JSON `{ "window": "main", "pane": "<grid pane id>" }`.
@@ -459,7 +457,7 @@ pub struct ChartWindowView {
     pub label: String,          // "chart-1" .. "chart-8"
     pub symbol: String,
     pub exchange: String,
-    pub interval: String,       // one of CHART_INTERVALS
+    pub interval: String,       // is_chart_interval_code
     pub reused: bool,           // true when an open window was focused instead of opening a new one
 }
 
@@ -588,7 +586,7 @@ Commands:
 
 ```rust
 /// Opens a chart window for an instrument, or focuses the open one that already shows it.
-/// Arguments: { symbol, exchange, interval? }. interval defaults to "5m"; must be in CHART_INTERVALS.
+/// Arguments: { symbol, exchange, interval? }. interval defaults to "5m"; must pass is_chart_interval_code.
 #[tauri::command]
 pub async fn open_chart_window(app: tauri::AppHandle, state: State<'_, AppState>, symbol: String, exchange: String, interval: Option<String>) -> AppResult<ChartWindowView>
 
@@ -632,16 +630,20 @@ Capability file `src-tauri/capabilities/chart-windows.json`:
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "chart-windows",
-  "description": "Pop-out chart windows (labels chart-1 to chart-8): listening to backend events. App commands need no permission entry. The kite-login window is in no capability.",
+  "description": "Pop-out chart windows (labels chart-1 to chart-8), view only: ...",
   "windows": ["chart-*"],
   "permissions": [
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "allow-get-app-snapshot", "allow-get-session", "allow-get-md-status", "allow-get-latest-ticks",
+    "allow-search-symbols", "allow-md-subscribe", "allow-md-unsubscribe", "allow-md-release-owner",
+    "allow-md-release-window-owners", "allow-get-chart-bars", "allow-get-chart-window-init",
+    "allow-set-chart-window-instrument", "allow-open-chart-window"
   ]
 }
 ```
 
-`capabilities/main.json` is unchanged. `tauri.conf.json` lists both identifiers (section 2.6).
+`capabilities/main.json` adds an `allow-<command>` entry for every registered command (reported deviation, section 2.6). `tauri.conf.json` lists both identifiers (section 2.6).
 
 ### 4.6 Watchlists in SQLite
 
@@ -745,7 +747,7 @@ where `ChartBarsArgs = { symbol: string; exchange: string; interval: HistoryInte
 
 Event pipeline for a chart window (`startChartWindowPipeline()` in `src/lib/events.ts`): subscribe first to `session:changed`, `instruments:status`, `md:status`, `md:ticks`, `alert` (toast) and `ui:resync`, with the same `seq` gating as the main pipeline; then `getAppSnapshot()`; then `mdReleaseWindowOwners()`; then `getChartWindowInit()`. The main pipeline also calls `mdReleaseWindowOwners()` once after its snapshot. Both pipelines register the `storage` listener for the theme key (2.5).
 
-`ChartWindowRoot` layout: a thin header (text "RustAlgo chart", the symbol, exchange and interval, the Kite and Feed chips from `StatusChips`, the attribution text), the notices (5.6), the widget filling the rest, and the replay transport bar (5.5) at the bottom. On the widget's `symbol` and `interval` events it calls `setChartWindowInstrument(...)` so the backend title and registry follow. A failed `getChartWindowInit` shows "This chart window lost its instrument. Close it and pop the chart out again."
+`ChartWindowRoot` layout: a thin header (text "RustAlgo chart", the symbol, exchange and interval, the Kite and Feed chips from `StatusChips` drawn as plain chips (`interactive={false}`, `show={["kite", "feed"]}`: a pop-out has no pages to open), the attribution text), the notices (5.6), the widget filling the rest, and the replay transport bar (5.5) at the bottom. On the widget's `symbol` and `interval` events it calls `setChartWindowInstrument(...)` so the backend title and registry follow. A failed `getChartWindowInit` shows "This chart window lost its instrument. Close it and pop the chart out again."
 
 ### 5.4 Launching a chart
 
@@ -785,7 +787,7 @@ Files: `src/charts/replay.ts` (a small controller wrapper, no React) and `src/co
 Start ("Replay" text button in the Charts header and the pop-out header, or `Alt+R`):
 
 1. The bar opens in **choose start** state: "Choose where replay starts: click a bar on the chart, or enter a date and time (IST)." with a date-time input (`YYYY-MM-DD HH:MM`), a bar number input, "Start" and "Cancel". A click on the chart (`widget.chart.on("click", e => e.time)`, listener removed when the state ends) picks the last bar whose time is at or before `e.time`. "Start" without a choice starts 100 bars before the last bar (or at bar 0).
-2. Fence live data: `widget.dataController?.setPaused(true)` before anything moves. The live store keeps collecting.
+2. Fence live data: `widget.alerts.setPaused(true)` and `widget.dataController?.setPaused(true)` before anything moves (the library pauses alerts itself only from `replay:start`). The live store keeps collecting.
 3. `bars = [...(widget.dataController?.bars() ?? widget.series.getData())]`.
 4. `new ReplayController(widget.chart, { series: widget.series, bars, startIndex, barMs: 1000, speed, scheduler: rafScheduler })`. Constructing it enters replay.
 
@@ -799,11 +801,11 @@ Controls (text buttons, `aria-label`s, tabular numbers):
 - A range slider `0..total-1` (seeks on input).
 - "Go to": a date-time input (IST) and a bar number input with "Go": the date resolves by binary search to the last bar at or before it, then `seek(index)`.
 - Readout: "Replay: SYMBOL EXCHANGE INTERVAL", the current bar time (`DD MON YYYY HH:MM` IST), "Bar i of N", and "Live updates paused".
-- "Exit replay": `replay.stop()` then `widget.dataController?.setPaused(false)` (stop first, then resume, as the library requires); the bar closes and the chart is back on live data with the bars collected meanwhile.
+- "Exit replay": `replay.stop()`, then `widget.dataController?.setPaused(false)`, then `widget.alerts.setPaused(false)` (stop first, then resume data, then alerts, as the library requires); the bar closes and the chart is back on live data with the bars collected meanwhile.
 
 State comes only from `replay.state()` and the chart events `replay:frame`, `replay:play`, `replay:pause`, `replay:end`, `replay:stop`. On `replay:end` the bar shows "End of loaded history. Exit replay to return to live." and disables Play and Step.
 
-Keyboard while a replay is active (a capturing `keydown` listener on `window`, ignored when focus is in an input, select or textarea; `preventDefault` and `stopPropagation` on a match so the chart does not also pan): `Space` play or pause; `Shift+ArrowRight` step; `Shift+ArrowLeft` step back; `Shift+ArrowUp` and `Shift+ArrowDown` next and previous speed; `Alt+R` exit; `Escape` exits only when focus is inside the replay bar.
+Keyboard while a replay is active (a capturing `keydown` listener on `window`, ignored when focus is in an input, select or textarea; `preventDefault` and `stopPropagation` on a match so the chart does not also pan): `Space` play or pause; `Shift+ArrowRight` step; `Shift+ArrowLeft` step back; `Shift+ArrowUp` and `Shift+ArrowDown` next and previous speed; `Alt+R` exit; `Escape` exits only when focus is inside the replay bar. In the main window these keys act only while the Charts page is shown (ReplayBar `active`), so a replay left running behind another page never takes Space or Shift+Arrow from it. While the bar waits for a start, the window's own `Alt+R` handler ends it.
 
 Replay ends automatically (with the same stop then resume order) when: the replayed widget emits `symbol` or `interval`; the cell is removed by a layout change or the chart is destroyed (the library also ends it on `destroy`; our wrapper listens and clears its state); the window unloads; a chart launch targets that chart (5.4). Alerts are suspended by the library during replay. Order entry does not exist (decision 2).
 
@@ -817,7 +819,7 @@ A notices strip above the grid (and under the pop-out header), plain text with a
 | session `unverified` | the session's own message | "Go to Settings" (main) |
 | instruments not ready | "The master contract is not loaded yet. Symbol search and charts need it." | "Go to Instruments" (main) |
 | permission flag (3.8) | the sentence in 3.8 | Dismiss |
-| feed reconnected (3.10) | the sentence in 3.10 | "Reload charts", Dismiss |
+| feed reconnected (3.10) | the sentence in 3.10 | Dismiss |
 | grid failed to build | "The chart desk could not start: <reason>." | "Try again" (rebuilds) |
 
 Inside each chart the widget shows its own loading, empty, stale, error and Retry states; we do not duplicate them.
@@ -853,8 +855,8 @@ Keyboard: in the table, `Enter` charts the focused row; `Alt+ArrowUp` and `Alt+A
 | Part | How data moves | Timers that exist and why they are allowed |
 | --- | --- | --- |
 | Chart history | `get_chart_bars` only from `getBars` and `getBarsPage`, which the widget calls on initial load, symbol or interval change, paging, preset ranges and Go to; our Reload; a new session | the backend history limiter's one sleep per request (Phase 1) |
-| Library refreshes | `loading.pollIntervalMs: 0`; `refreshOnBarClose`, `refreshOnGap` left off; `onResync` never called; the controller's visibility `refresh()` is answered from the in-memory cache (3.5) | none |
-| Live bars | `md:ticks` events only, aggregated in the window | none (Phase 1's event-armed 150 ms flush stays in the backend) |
+| Library refreshes | `loading.pollIntervalMs: 0`. `refreshOnBarClose` (one tail request 2.5 s after a tick opens a new bar), `refreshOnGap` (one tail request when a pushed bar skips buckets) and `onResync` on a feed reconnect: event-triggered one-shots, the OpenAlgo /trading repair model (3.0) | the library's one-shot delay timers armed by those events |
+| Live bars | `md:ticks` events only, through the library's `CandleBuilder` in the window | none (Phase 1's event-armed 150 ms flush stays in the backend) |
 | Watchlist prices | `md:ticks`; one `getLatestTicks` per list display | Phase 1's per-tick stale one-shot in `useTicks` |
 | Watchlist data | commands on user action; replies update the cache | none |
 | Chart windows | opened on user action; backend releases owners on the `Destroyed` window event | none |
@@ -866,7 +868,7 @@ Static checks that must pass (both agents run the ones for their side):
 
 - `rg -n "(^|[^.\w])setInterval\s*\(" src` finds nothing (method calls such as `widget.setInterval(code)` are fine).
 - `rg -n "pollIntervalMs" src` finds only `pollIntervalMs: 0`.
-- `rg -n "refreshOnBarClose|refreshOnGap|refreshWindowBars|onResync\s*\(" src` finds nothing.
+- `rg -n "refreshOnBarClose|refreshOnGap|refreshWindowBars" src` finds only the `loading` option of section 3.0.
 - `rg -n "tokio::time::interval|interval_at" src-tauri/src` finds nothing.
 - No emoji, U+2013 or U+2014 in any file either agent touched (`rg -n "[\x{2013}\x{2014}]"` and an emoji range check).
 - `npm ls openalgo-charts` shows exactly 2.7.5; no icon package in `package.json`.
@@ -882,17 +884,17 @@ Static checks that must pass (both agents run the ones for their side):
 - `subscriptions.rs`: `remove_owners_where` removes only matching owners, unsubscribes tokens whose last owner left, lowers the mode when a higher owner leaves; `release_window_owners("chart-2")` leaves `main` panes and `chart-3` panes alone; `"main"` also removes `Watchlist`.
 - `ui_ticks.rs`: `batch_views` copies the drained window as `windowLowPaise` and `windowHighPaise`.
 - `events.rs`: `is_ui_window` accepts `main`, `chart-1`, `chart-8`; refuses `kite-login`, `chart-`, `chart-x`, `charts-1`.
-- `chart_windows.rs`: `next_free_label` (empty gives `chart-1`; reuses the lowest gap; none when eight are used); `window_title`; interval validation against `CHART_INTERVALS`.
+- `chart_windows.rs`: `next_free_label` (empty gives `chart-1`; reuses the lowest gap; none when eight are used); `window_title`; interval validation with `is_chart_interval_code` (list codes, derived codes such as `45m`, `2h`, `3MO`, and refusals such as `30s`, `100T`, `0m`, `1000m`).
 - `db/watchlists.rs` on a temp database with migrations 0001 and 0002: seed rows exist (Default with NIFTY and BANKNIFTY on NSE_INDEX, setting `watchlist_seed_crudeoil` pending); create, rename (case-insensitive uniqueness), delete with cascade, refuse deleting the last list, 20 list and 200 item limits, duplicate item refused, remove and reorder rewrite positions `0..n-1`, reorder refuses non-permutations; the pending seed inserts the CRUDEOIL future at position 0 once and deletes the setting (use the fixture index), and does nothing while the index is empty.
 - `db/mod.rs`: migration 2 applies on a fresh database and on a database that already has migration 1 with data.
 
 ### 7.2 TypeScript (`npm test`, vitest)
 
-- `intervals.test.ts`: `kiteIntervalFor`, `aggregationFor`, `intervalMinutes` for every code; `isChartIntervalCode`; after `ensureChartSetup()`, `resolveInterval("1MO")` is a calendar month in Asia/Kolkata, `resolveInterval("1m")` is 60 seconds, `resolveInterval("1d")` has `anchorSec` -19800; `KITE_MAX_DAYS` equals the table in 3.4.
+- `intervals.test.ts`: `kiteIntervalFor` and `intervalMinutes` for every native code; `isNativeIntervalCode`; after `ensureChartSetup()`, `resolveInterval("1MO")` is a calendar month in Asia/Kolkata, `resolveInterval("1m")` is 60 seconds, `resolveInterval("1d")` has `anchorSec` -19800; `KITE_MAX_DAYS` equals the table in 3.4.
 - `window.test.ts`: `historyWindow` for 1m on NSE (500 bars gives 7 calendar days), 1m on MCX, 1h, 1d, 1w (starts on a Monday 00:00 IST), 1MO (starts on the 1st), and the clamps (never more than `KITE_MAX_DAYS * 10` days; 1w and 1MO at most 15 years).
-- `aggregate.test.ts`: week and month starts in IST, including a day candle stamped Monday 00:00 IST (Sunday 18:30 UTC), a week with a Monday holiday, month ends of 28, 29, 30 and 31 days, year rollover, volume summed, `oi` last present value.
-- `liveBars.test.ts`: first tick continues a seed in the same bucket; first tick in a newer bucket is provisional; rollover at 09:15 + n x interval on NSE and 09:00 + n x interval on MCX; late tick ignored; window high and low widen the current bar only; ticks outside the session ignored for intraday and on weekends for day codes; volume deltas, baseline on the first tick, reset on a new IST day, no volume for indices; `oi` copied; rupee conversion exact (paise / 100).
-- `historyCache.test.ts` (with a fake `getChartBars`): a covered request makes no call; `noCache: true` with live coverage makes no call; scroll back fetches only the older part; a frozen tail fetches only the tail; invalidate forces a full fetch; concurrent identical requests share one call; LRU drops the oldest of 49 entries.
+- `pipeline.test.ts`: the market sources per exchange (1m bounds align to 09:15 on NSE and 09:00 on MCX; the NSE 1h buckets run 09:15 to 10:15 and the last 15:15 to 15:30; 1d is the IST day); `planTimeframe` picks the native source for 5m and 1h, 1m for 2m and 4m, 15m for 45m, 1h for 2h, 3h and 4h, 1d for 1w and 1MO; `canServeInterval` refuses seconds and tick codes; `withTimeframes` over a fake raw feed builds 45m bars from 15m bars and weeks starting Monday 00:00 IST from day bars (a day candle stamped Monday 00:00 IST, Sunday 18:30 UTC, belongs to that week).
+- `liveFeed.test.ts` (fake `md:ticks`): the builder continues a seed in the same bucket; the first tick in a newer bucket is provisional; rollover at 09:15 + n x interval on NSE and 09:00 + n x interval on MCX; `day-delta` volume from the cumulative Kite volume, including a new IST day; window high and low widen the bar without adding volume; late ticks dropped; out-of-session ticks dropped for intraday codes; indices carry no volume; `onResync` is called once per live subscription when `md:status` returns to `live`; after a PermissionException no further `get_chart_bars` call is made.
+- `withBarCache` is the library's and is not unit tested here; `feed.test.ts` checks that identical in-flight raw requests share one `get_chart_bars` call.
 - `feed.test.ts`: `getBars` widens a small widget window to sessions; `getBarsPage` returns `nextBefore` equal to the window start and leaves `hasMore` undefined; a PermissionException resolves `[]` and sets the permission flag; logged out rejects with the sentence of 3.8; an aborted signal rejects with its reason; `subscribeBars` reference counting (subscribe new, then release old, for the same item makes exactly one `mdSubscribe` and no `mdUnsubscribe`); `searchSymbols` maps `SymbolRow` to `SymbolMatch` (asset classes, names).
 - `sessions.test.ts`: `usOnStandardTime` on the same dates as the Rust clock tests (both switch days and their neighbours); MCX exception dates get `0900-2355`; NSE calendar `marketStatusAt` open at 10:00 IST on a weekday and closed on Saturday.
 - `candles.test.ts` stays green with the CDS and BCD change.
@@ -918,7 +920,7 @@ Static checks that must pass (both agents run the ones for their side):
 13. Positions and Orders: "Chart", a click on the symbol and double-click each open the instrument in the active chart. Unmapped rows show the actions disabled.
 14. Logout: charts keep their bars, show the login notice and stop moving; log in again: charts reload once and stream again. LIVE to PAPER switch: charts unaffected.
 15. A Kite app without the historical data add-on (if available): charts show the permission notice and still build candles from ticks.
-16. Feed drop (disconnect the network briefly): after reconnect the notice offers "Reload charts"; pressing it fills the gap.
+16. Feed drop (disconnect the network briefly): after reconnect the chart repairs the gap by itself and the notice says recent bars were refreshed. Bar close repair: a few seconds after a 1m bar closes, its OHLC and volume match Kite's 1m history. Derived intervals: 2m, 45m, 2h and 1w charts load history and update live.
 17. No order entry anywhere on a chart: the right-click menu has no Buy or Sell rows.
 18. `THIRD-PARTY-NOTICES.md` exists with the openalgo-charts NOTICE text; the Charts page shows the attribution text; no corner logo on charts.
 
@@ -941,7 +943,7 @@ Each file has exactly one owner. An agent never edits a file owned by the other.
 | BACKEND | must not touch: `src-tauri/Cargo.toml` versions (no new crates expected; if one is truly needed, report it), `src-tauri/capabilities/main.json`, anything outside `src-tauri/` |
 | FRONTEND | `src/lib/types.ts`, `src/lib/ipc.ts` (adds the wrappers and types exactly as in 5.1) |
 | FRONTEND | `src/lib/events.ts`, `src/lib/candles.ts`, `src/lib/cssColor.ts` (new) |
-| FRONTEND | `src/charts/**` (new: `setup.ts`, `options.ts`, `feed.ts`, `historyCache.ts`, `liveHub.ts`, `liveBars.ts`, `aggregate.ts`, `intervals.ts`, `window.ts`, `sessions.ts`, `theme.ts`, `replay.ts`, `symbols.ts`, and their `*.test.ts`) |
+| FRONTEND | `src/charts/**` (new: `setup.ts`, `options.ts`, `feed.ts` (raw feed), `pipeline.ts` (market sources, `withBarCache` and `withTimeframes` wiring, `canServeInterval`), `liveHub.ts` (tick fan-out to `CandleBuilder`s), `intervals.ts`, `window.ts`, `sessions.ts`, `theme.ts`, `replay.ts`, `symbols.ts`, and their `*.test.ts`; not `historyCache.ts`, `liveBars.ts` or `aggregate.ts`) |
 | FRONTEND | `src/components/charts/**` (new: `ChartDesk.tsx`, `ChartWindowRoot.tsx`, `ReplayBar.tsx`, `ChartNotices.tsx`) |
 | FRONTEND | `src/components/watchlist/**` (new) |
 | FRONTEND | `src/pages/Charts.tsx`, `src/pages/Watchlist.tsx` (new) |

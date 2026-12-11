@@ -3,7 +3,7 @@
 // render after the first snapshot attempt so their one-shot reads run after
 // the listeners are in place.
 
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 
 import { ErrorState } from "@/components/common/States";
 import { NavRail } from "@/components/layout/NavRail";
@@ -20,7 +20,11 @@ import { OrdersPage } from "@/pages/Orders";
 import { PositionsPage } from "@/pages/Positions";
 import { SettingsPage } from "@/pages/Settings";
 import { TradesPage } from "@/pages/Trades";
+import { WatchlistPage } from "@/pages/Watchlist";
 import { modeLabel, useApp, type PageId } from "@/stores/app";
+
+// The Charts page loads the chart tiers; it is fetched only when first shown.
+const ChartsPage = lazy(() => import("@/pages/Charts"));
 
 let pipeline: Promise<() => void> | null = null;
 
@@ -29,8 +33,9 @@ function startOnce() {
   return pipeline;
 }
 
-const PAGE_COMPONENTS: Record<PageId, () => React.JSX.Element> = {
+const PAGE_COMPONENTS: Record<Exclude<PageId, "charts">, () => React.JSX.Element> = {
   dashboard: DashboardPage,
+  watchlist: WatchlistPage,
   orders: OrdersPage,
   trades: TradesPage,
   positions: PositionsPage,
@@ -46,6 +51,7 @@ export default function App() {
   const bootError = useApp((s) => s.bootError);
   const page = useApp((s) => s.page);
   const mode = useApp((s) => s.mode);
+  const chartsOpened = useApp((s) => s.chartsOpened);
 
   useEffect(() => {
     void startOnce();
@@ -57,7 +63,7 @@ export default function App() {
     document.title = `RustAlgo - ${modeLabel(mode)}`;
   }, [mode]);
 
-  const Page = PAGE_COMPONENTS[page];
+  const Page = page === "charts" ? null : PAGE_COMPONENTS[page];
 
   return (
     <div className="flex h-full flex-col">
@@ -81,7 +87,16 @@ export default function App() {
               <Skeleton className="h-64 w-full" />
             </div>
           ) : (
-            <Page />
+            <>
+              {Page && <Page />}
+              {chartsOpened && (
+                <div hidden={page !== "charts"} className="flex min-h-0 flex-1 flex-col">
+                  <Suspense fallback={<p className="p-4 text-sm text-muted-foreground">Loading charts</p>}>
+                    <ChartsPage />
+                  </Suspense>
+                </div>
+              )}
+            </>
           )}
         </main>
       </div>

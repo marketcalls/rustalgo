@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 
+import { ChartAction, ChartSymbol, chartRowHandlers } from "@/components/books/ChartLaunch";
 import { OrderStatusChip, SideText } from "@/components/common/Chip";
 import { Count, Money, Num } from "@/components/common/Num";
 import { EmptyState } from "@/components/common/States";
@@ -82,12 +83,12 @@ export function OrdersTable({ rows, mode, compact }: { rows: OrderRow[]; mode: M
           {sorted.map((r) => {
             const working = r.working || isWorkingStatus(r.status);
             return (
-              <TableRow key={r.orderId}>
+              <TableRow key={r.orderId} {...chartRowHandlers(r)}>
                 <TableCell className="tabular-nums">
                   <Num text={formatTimeIst(r.orderTimeMs)} />
                 </TableCell>
                 <TableCell className="font-medium">
-                  {r.symbol}
+                  <ChartSymbol row={r} />
                   {!r.symbolMapped && (
                     <span className="ml-1 text-xs text-muted-foreground" title="Not found in the master contract">
                       (Kite symbol)
@@ -131,24 +132,27 @@ export function OrdersTable({ rows, mode, compact }: { rows: OrderRow[]; mode: M
                   </TableCell>
                 )}
                 <TableCell>
-                  {working && r.variety === "co" ? (
-                    <span className="text-xs text-muted-foreground">Cover order: manage it in Kite</span>
-                  ) : working ? (
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="outline" className="h-7" disabled={busyId === r.orderId} onClick={() => setModifying(r)}>
-                        Modify
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-loss"
-                        disabled={busyId === r.orderId}
-                        onClick={() => (mode === "live" ? setCancelling(r) : void doCancel(r))}
-                      >
-                        {busyId === r.orderId ? "Cancelling" : "Cancel"}
-                      </Button>
-                    </div>
-                  ) : null}
+                  <div className="flex items-center gap-1">
+                    <ChartAction row={r} />
+                    {working && r.variety === "co" ? (
+                      <span className="text-xs text-muted-foreground">Cover order: manage it in Kite</span>
+                    ) : working ? (
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="outline" className="h-7" disabled={busyId === r.orderId} onClick={() => setModifying(r)}>
+                          Modify
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-loss"
+                          disabled={busyId === r.orderId}
+                          onClick={() => (mode === "live" ? setCancelling(r) : void doCancel(r))}
+                        >
+                          {busyId === r.orderId ? "Cancelling" : "Cancel"}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 </TableCell>
               </TableRow>
             );

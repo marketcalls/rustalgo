@@ -1,4 +1,4 @@
-//! RustAlgo, Phase 1 backend.
+//! RustAlgo backend (Phase 1, plus the 1.0.1 charts and watchlists).
 //!
 //! Startup (spec section 3):
 //! 1. tracing to a rolling file in the app log dir (with redaction);
@@ -12,7 +12,9 @@
 //!    miss: the UI subscribes to every event, then calls `get_app_snapshot`.
 
 pub mod books;
+pub mod chart_windows;
 pub mod clock;
+pub mod command_names;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -36,6 +38,7 @@ use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
 
 use crate::books::{BooksDeps, BooksHandle};
+use crate::chart_windows::{is_chart_label, ChartWindows};
 use crate::clock::{SharedClock, SystemClock};
 use crate::db::journal::Journal;
 use crate::db::Db;
@@ -131,7 +134,22 @@ fn build_state(app: &tauri::AppHandle) -> AppResult<AppState> {
     });
     orders.spawn_followups();
 
-    Ok(AppState { clock, bus, db, journal, secrets, kite, mode, session, instruments, market, books, orders, paper })
+    Ok(AppState {
+        clock,
+        bus,
+        db,
+        journal,
+        secrets,
+        kite,
+        mode,
+        session,
+        instruments,
+        market,
+        books,
+        orders,
+        paper,
+        chart_windows: ChartWindows::new(),
+    })
 }
 
 /// Background startup work that may touch the network. Errors are logged; the
@@ -177,15 +195,39 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Focus of the main window is a triggering event (for example the
-            // one retry of an unverified session). Not a timer.
-            if window.label() == "main" {
-                if let WindowEvent::Focused(true) = event {
+            let label = window.label();
+            let is_main = label == "main";
+            let is_chart = is_chart_label(label);
+            match event {
+                // Focus of the main window or a chart window is a triggering
+                // event (for example the one retry of an unverified session).
+                // Not a timer.
+                WindowEvent::Focused(true) if is_main || is_chart => {
                     if let Some(state) = window.try_state::<AppState>() {
                         state.session.on_trigger();
                         state.market.retry_feed();
                     }
                 }
+                // The app exits with its main window: close every chart
+                // window, or a pop-out would keep the backend alive alone.
+                WindowEvent::CloseRequested { .. } if is_main => {
+                    for (l, w) in window.app_handle().webview_windows() {
+                        if is_chart_label(&l) {
+                            if let Err(e) = w.destroy() {
+                                tracing::warn!(label = %l, error = %e, "could not close a chart window");
+                            }
+                        }
+                    }
+                }
+                // A chart window is gone: forget it and release its subscriptions.
+                WindowEvent::Destroyed if is_chart => {
+                    if let Some(state) = window.try_state::<AppState>() {
+                        state.chart_windows.remove(label);
+                        state.market.release_window_owners(label);
+                        tracing::info!(label, "chart window closed");
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -210,6 +252,22 @@ pub fn run() {
             commands::market::get_quotes,
             commands::market::get_ltp,
             commands::market::get_history,
+            commands::market::md_release_owner,
+            commands::market::md_release_window_owners,
+            commands::market::get_chart_bars,
+            commands::charts::open_chart_window,
+            commands::charts::get_chart_window_init,
+            commands::charts::set_chart_window_instrument,
+            commands::charts::list_chart_windows,
+            commands::watchlists::list_watchlists,
+            commands::watchlists::get_watchlist,
+            commands::watchlists::create_watchlist,
+            commands::watchlists::rename_watchlist,
+            commands::watchlists::delete_watchlist,
+            commands::watchlists::reorder_watchlists,
+            commands::watchlists::add_watchlist_item,
+            commands::watchlists::remove_watchlist_item,
+            commands::watchlists::reorder_watchlist_items,
             commands::mode::get_mode,
             commands::mode::set_mode,
             commands::books::get_book,

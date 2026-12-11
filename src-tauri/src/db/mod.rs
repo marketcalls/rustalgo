@@ -10,6 +10,7 @@
 
 pub mod journal;
 pub mod settings;
+pub mod watchlists;
 
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,10 @@ pub const BUSY_TIMEOUT_MS: u64 = 5000;
 const MAX_IDLE_READERS: usize = 4;
 
 /// Embedded migrations: (version, name, SQL). Append only; never edit an applied one.
-const MIGRATIONS: &[(i64, &str, &str)] = &[(1, "0001_phase1", include_str!("../../migrations/0001_phase1.sql"))];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "0001_phase1", include_str!("../../migrations/0001_phase1.sql")),
+    (2, "0002_watchlists", include_str!("../../migrations/0002_watchlists.sql")),
+];
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
 
@@ -376,6 +380,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    fn applied_versions(c: &Connection) -> Vec<i64> {
+        c.prepare("SELECT version FROM schema_migrations ORDER BY version")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_2_applies_on_a_fresh_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        migrate(&mut c, 1).unwrap();
+        assert_eq!(applied_versions(&c), vec![1, 2]);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM watchlist_items WHERE watchlist_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        // Running again changes nothing.
+        migrate(&mut c, 2).unwrap();
+        assert_eq!(applied_versions(&c), vec![1, 2]);
+    }
+
+    #[test]
+    fn migration_2_applies_on_a_database_with_phase1_data() {
+        let mut c = Connection::open_in_memory().unwrap();
+        // A 1.0.0 database: only migration 1, with data.
+        c.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at_ms INTEGER NOT NULL)",
+        )
+        .unwrap();
+        c.execute_batch(MIGRATIONS[0].2).unwrap();
+        c.execute("INSERT INTO schema_migrations (version, name, applied_at_ms) VALUES (1, '0001_phase1', 0)", []).unwrap();
+        settings::set(&c, settings::keys::KITE_API_KEY, "abcdefgh12", 5).unwrap();
+        settings::set(&c, settings::keys::DASHBOARD_INSTRUMENT, "MCX:CRUDEOIL18DEC26FUT", 5).unwrap();
+        migrate(&mut c, 7).unwrap();
+        assert_eq!(applied_versions(&c), vec![1, 2]);
+        assert_eq!(settings::get(&c, settings::keys::KITE_API_KEY).unwrap().as_deref(), Some("abcdefgh12"));
+        assert_eq!(
+            settings::get(&c, settings::keys::DASHBOARD_INSTRUMENT).unwrap().as_deref(),
+            Some("MCX:CRUDEOIL18DEC26FUT")
+        );
+        assert_eq!(settings::get(&c, watchlists::SEED_SETTING).unwrap().as_deref(), Some("pending"));
+        let lists = watchlists::list(&c).unwrap();
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].name, "Default");
     }
 
     #[test]

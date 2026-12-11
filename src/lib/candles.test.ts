@@ -36,3 +36,11 @@ describe("mergePrice", () => {
     expect(mergePrice(bars, ist(10, 15, 5), 0, 0, "minute", "MCX")).toBeNull();
   });
 });
+
+describe("sessionOpenOffsetMs", () => {
+  it("opens CDS and BCD at 09:00 and NSE at 09:15", () => {
+    expect(bucketStart(ist(10, 5), "60minute", "CDS")).toBe(ist(10, 0));
+    expect(bucketStart(ist(10, 5), "60minute", "BCD")).toBe(ist(10, 0));
+    expect(bucketStart(ist(10, 5), "60minute", "NSE")).toBe(ist(9, 15));
+  });
+});

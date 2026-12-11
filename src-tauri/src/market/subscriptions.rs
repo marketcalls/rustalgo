@@ -120,6 +120,31 @@ impl SubscriptionBook {
         tokens.into_iter().filter_map(|t| self.remove(t, owner)).collect()
     }
 
+    /// Removes every owner for which `pred` is true, from every token (a chart
+    /// window closed, a reloaded webview's leftovers). Same rules as
+    /// [`SubscriptionBook::remove`]: a token whose last owner left is
+    /// unsubscribed, otherwise its mode may drop.
+    pub fn remove_owners_where(&mut self, pred: impl Fn(&SubscriptionOwner) -> bool) -> Vec<Change> {
+        let mut tokens: Vec<u32> =
+            self.entries.iter().filter(|(_, e)| e.owners.keys().any(&pred)).map(|(t, _)| *t).collect();
+        tokens.sort_unstable();
+        let mut changes = Vec::new();
+        for t in tokens {
+            let Some(e) = self.entries.get_mut(&t) else { continue };
+            let before = e.owners.values().copied().max();
+            e.owners.retain(|o, _| !pred(o));
+            match e.owners.values().copied().max() {
+                None => {
+                    self.entries.remove(&t);
+                    changes.push(Change::Unsubscribe(t));
+                }
+                Some(m) if Some(m) != before => changes.push(Change::SetMode(t, m)),
+                Some(_) => {}
+            }
+        }
+        changes
+    }
+
     /// Highest requested mode, or `None` when not subscribed.
     pub fn effective_mode(&self, token: u32) -> Option<MdMode> {
         self.entries.get(&token).and_then(|e| e.owners.values().copied().max())
@@ -272,6 +297,52 @@ mod tests {
         // Adding an owner to an existing token is still fine.
         assert!(b.add(1, r("0"), SubscriptionOwner::Positions, MdMode::Ltp).is_ok());
         assert_eq!(b.count_new(&[1, 999_999, 999_999, 1_000_000]), 2);
+    }
+
+    fn chart(window: &str, pane: &str) -> SubscriptionOwner {
+        SubscriptionOwner::ChartView(crate::types::ChartViewOwner { window: window.into(), pane: pane.into() })
+    }
+
+    #[test]
+    fn remove_owners_where_removes_only_matching_owners() {
+        let mut b = SubscriptionBook::new();
+        // Token 1: a chart-2 pane alone (full).
+        b.add(1, r("A"), chart("chart-2", "single"), MdMode::Full).unwrap();
+        // Token 2: chart-2 (full) above the watchlist (quote): the mode drops.
+        b.add(2, r("B"), chart("chart-2", "single"), MdMode::Full).unwrap();
+        b.add(2, r("B"), SubscriptionOwner::Watchlist, MdMode::Quote).unwrap();
+        // Token 3: chart-2 and a main pane, both full: no change.
+        b.add(3, r("C"), chart("chart-2", "single"), MdMode::Full).unwrap();
+        b.add(3, r("C"), chart("main", "p1"), MdMode::Full).unwrap();
+        // Token 4: untouched.
+        b.add(4, r("D"), chart("chart-3", "single"), MdMode::Full).unwrap();
+        let ch = b.remove_owners_where(|o| matches!(o, SubscriptionOwner::ChartView(c) if c.window == "chart-2"));
+        assert_eq!(ch, vec![Change::Unsubscribe(1), Change::SetMode(2, MdMode::Quote)]);
+        assert!(!b.contains(1));
+        assert_eq!(b.effective_mode(2), Some(MdMode::Quote));
+        assert_eq!(b.view(3).unwrap().owners, vec![chart("main", "p1")]);
+        assert_eq!(b.view(4).unwrap().owners, vec![chart("chart-3", "single")]);
+        // Nothing matches: nothing changes.
+        assert!(b.remove_owners_where(|o| *o == SubscriptionOwner::QuotePanel).is_empty());
+        assert_eq!(b.len(), 3);
+    }
+
+    #[test]
+    fn release_window_owners_predicate() {
+        let mut b = SubscriptionBook::new();
+        b.add(1, r("A"), chart("main", "p1"), MdMode::Full).unwrap();
+        b.add(2, r("B"), chart("chart-2", "single"), MdMode::Full).unwrap();
+        b.add(3, r("C"), chart("chart-3", "single"), MdMode::Full).unwrap();
+        b.add(4, r("D"), SubscriptionOwner::Watchlist, MdMode::Quote).unwrap();
+        b.add(5, r("E"), SubscriptionOwner::DashboardView, MdMode::Full).unwrap();
+        // chart-2 leaves main panes, chart-3 and the watchlist alone.
+        let ch = b.remove_owners_where(|o| crate::market::is_window_owner(o, "chart-2"));
+        assert_eq!(ch, vec![Change::Unsubscribe(2)]);
+        assert!(b.contains(1) && b.contains(3) && b.contains(4) && b.contains(5));
+        // main removes its chart panes and the watchlist, not the dashboard.
+        let ch = b.remove_owners_where(|o| crate::market::is_window_owner(o, "main"));
+        assert_eq!(ch, vec![Change::Unsubscribe(1), Change::Unsubscribe(4)]);
+        assert!(b.contains(3) && b.contains(5));
     }
 
     fn rec(sym: &str, token: u32) -> InstrumentRecord {

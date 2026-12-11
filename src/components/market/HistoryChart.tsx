@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Segmented } from "@/components/common/Segmented";
 import { INTERVALS, barFromCandle, chartTime, mergePrice, type Bar } from "@/lib/candles";
+import { cssColor } from "@/lib/cssColor";
 import { formatPaise, istArg, istMidnightMs } from "@/lib/format";
 import { getHistory, toAppError } from "@/lib/ipc";
 import type { HistoryInterval, SymbolRow } from "@/lib/types";
@@ -25,20 +26,6 @@ import { errorSentence } from "@/stores/toasts";
 
 type Range = "today" | "5d";
 const DAY_MS = 86_400_000;
-
-/** Resolves a CSS colour (including oklch variables) to rgba for the canvas chart. */
-function cssColor(varName: string, alpha = 1): string {
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || "gray";
-  const canvas = document.createElement("canvas");
-  canvas.width = 1;
-  canvas.height = 1;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return raw;
-  ctx.fillStyle = raw;
-  ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
 
 function palette() {
   return {

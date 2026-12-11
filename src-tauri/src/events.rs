@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::clock::SharedClock;
@@ -426,10 +426,45 @@ impl Inbox {
     }
 }
 
+/// True for the windows that receive UI events: `main` and `chart-<n>` (n is
+/// one or more digits). The `kite-login` window never receives events.
+pub fn is_ui_window(label: &str) -> bool {
+    if label == "main" {
+        return true;
+    }
+    match label.strip_prefix(crate::chart_windows::CHART_WINDOW_PREFIX) {
+        Some(n) => !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// Event target filter of the UI emitter: listeners registered for any target
+/// (the default of the JavaScript `listen`) and listeners bound to a UI window.
+fn is_ui_target(target: &EventTarget) -> bool {
+    match target {
+        EventTarget::Any => true,
+        EventTarget::AnyLabel { label }
+        | EventTarget::Window { label }
+        | EventTarget::Webview { label }
+        | EventTarget::WebviewWindow { label } => is_ui_window(label),
+        _ => false,
+    }
+}
+
+/// Emits one UI event to every UI window (main and the chart windows).
+///
+/// One `emit_filter` call, not one `emit_to` per window: Tauri delivers an
+/// event to every listener registered with the `Any` target whatever label it
+/// was emitted to, so a per-window loop would deliver each frame once per open
+/// window. The kite-login window has no event capability and so no listeners.
+fn emit_to_ui_windows<S: Serialize + Clone>(app: &AppHandle, name: &str, payload: S) -> tauri::Result<()> {
+    app.emit_filter(name, payload, is_ui_target)
+}
+
 /// Spawns the single UI emitter task. It forwards every UI-visible envelope to
-/// the `main` window as `{ seq, atMs, mode, payload }` under the names in
-/// [`names`], keeps the window title in step with the mode, and emits
-/// `ui:resync` when the broadcast receiver lagged.
+/// the UI windows (`main` and every `chart-<n>`) as `{ seq, atMs, mode, payload }`
+/// under the names in [`names`], keeps the window title in step with the mode,
+/// and emits `ui:resync` when the broadcast receiver lagged.
 ///
 /// Must be called before any actor publishes so nothing is missed.
 pub fn spawn_ui_emitter(app: AppHandle, bus: &EventBus) -> tauri::async_runtime::JoinHandle<()> {
@@ -443,14 +478,14 @@ pub fn spawn_ui_emitter(app: AppHandle, bus: &EventBus) -> tauri::async_runtime:
                     }
                     if let Some((name, payload)) = env.event.ui_event() {
                         let frame = UiEnvelope { seq: env.seq, at_ms: env.at_ms, mode: env.mode, payload: &payload };
-                        if let Err(e) = app.emit_to("main", name, &frame) {
+                        if let Err(e) = emit_to_ui_windows(&app, name, &frame) {
                             tracing::warn!(event = name, error = %e, "emit to UI failed");
                         }
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(n)) => {
                     tracing::warn!(skipped = n, "UI emitter lagged, asking the UI to resync");
-                    let _ = app.emit_to("main", names::UI_RESYNC, serde_json::json!({}));
+                    let _ = emit_to_ui_windows(&app, names::UI_RESYNC, serde_json::json!({}));
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
@@ -506,6 +541,21 @@ mod tests {
         drop(inbox);
         bus.publish(None, AppEvent::Ticks(vec![]));
         assert_eq!(bus.inner.state.lock().inboxes.len(), 0);
+    }
+
+    #[test]
+    fn ui_windows_are_main_and_numbered_chart_windows() {
+        for ok in ["main", "chart-1", "chart-8", "chart-12"] {
+            assert!(is_ui_window(ok), "{ok}");
+        }
+        for no in ["kite-login", "chart-", "chart-x", "charts-1", "chart-1a", "Main", ""] {
+            assert!(!is_ui_window(no), "{no}");
+        }
+        assert!(is_ui_target(&EventTarget::Any));
+        assert!(is_ui_target(&EventTarget::webview_window("chart-2")));
+        assert!(is_ui_target(&EventTarget::labeled("main")));
+        assert!(!is_ui_target(&EventTarget::webview_window("kite-login")));
+        assert!(!is_ui_target(&EventTarget::App));
     }
 
     #[test]

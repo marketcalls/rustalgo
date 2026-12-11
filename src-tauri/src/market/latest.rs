@@ -113,6 +113,9 @@ impl Slot {
             depth: self.depth.clone(),
             received_at_ms: self.received_at_ms,
             stale: self.is_stale(now_ms),
+            // Filled by the UI tick emitter from its drained window (charts).
+            window_high_paise: None,
+            window_low_paise: None,
         }
     }
 
