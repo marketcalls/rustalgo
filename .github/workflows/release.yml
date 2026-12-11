@@ -89,7 +89,7 @@ jobs:
                 '- Windows: SmartScreen may say "Windows protected your PC". Choose More info, then Run anyway.',
                 '- macOS: open the app once, then go to System Settings, Privacy and Security, and choose Open Anyway.',
                 '',
-                'RustAlgo is early software and is not affiliated with Zerodha. Test in PAPER mode first.',
+                'RustAlgo is not affiliated with Zerodha. Trading involves risk of loss; test in PAPER mode first.',
               ].join('\n');
               release = (await github.rest.repos.createRelease({
                 owner, repo,
@@ -98,7 +98,7 @@ jobs:
                 name: `RustAlgo ${tag}`,
                 body,
                 draft: true,
-                prerelease: true,
+                prerelease: tag.startsWith('v0.') || tag.includes('-'),
               })).data;
               core.info(`Created draft release ${release.id} for ${tag}`);
             } else {

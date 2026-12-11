@@ -29,7 +29,7 @@ The Linux packages are built on Ubuntu 22.04 so that they also run on newer dist
    ```
 
 3. The Release workflow first checks that the tag matches the version in all three files. It then creates a draft release named `RustAlgo v0.1.0` and attaches the installers as each build finishes. A full run takes about 15 to 25 minutes.
-4. Open the Releases page and download and test the installers. Edit the notes if needed, then click Publish. The release is marked as a pre-release while the version is 0.x.
+4. Open the Releases page and download and test the installers. Edit the notes if needed, then click Publish. Versions below 1.0.0, and versions with a suffix such as 1.1.0-beta.1, are marked as pre-releases.
 
 Running the workflow again for the same version reuses the draft and replaces its files. It refuses to touch a release that is already published, so raise the version instead.
 
